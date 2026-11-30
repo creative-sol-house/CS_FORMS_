@@ -1,3 +1,4 @@
+
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
@@ -14,21 +15,47 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Creative Sol House - IT Inquiry Form",
-  description:
-    "Fill out the form and our team at Creative Sol House will get back to you within 24 hours.",
+  title: "Leads | Creative Sol House",
+  description: "Creative Sol House Lead Management System",
+
+  manifest: "/sol-ad-dash/manifest.webmanifest",
+
+  icons: {
+    icon: [
+      {
+        url: "/sol-ad-dash/icons/icon-192-v2.png",
+        sizes: "192x192",
+        type: "image/png",
+      },
+      {
+        url: "/sol-ad-dash/icons/icon-512-v2.png",
+        sizes: "512x512",
+        type: "image/png",
+      },
+    ],
+    apple: [
+      {
+        url: "/sol-ad-dash/icons/apple-touch-icon.png",
+        sizes: "180x180",
+        type: "image/png",
+      },
+    ],
+  },
+
   appleWebApp: {
     capable: true,
-    title: "Creative Sol House",
+    title: "Leads",
     statusBarStyle: "default",
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#000000",
+  themeColor: "#ffffff",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: LayoutProps<"/">) {
   return (
     <html
       lang="en"
