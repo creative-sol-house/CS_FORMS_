@@ -1373,7 +1373,7 @@ export default function AdminClient() {
           </div>
         )}
 
-        {/* ─── TOTAL LEADS TAB ─── */}
+            {/* ─── TOTAL LEADS TAB ─── */}
         {currentTab === "leads" && (
           <div className="space-y-2 sm:space-y-3">
             <div className="flex flex-col gap-2">
@@ -1411,7 +1411,6 @@ export default function AdminClient() {
                 )}
               </div>
 
-              {/* ✅ Added lg:grid-cols-6 to fit Industry */}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 sm:gap-2 bg-white border border-stone-200 rounded-lg p-2">
                 <div>
                   <label className="block text-[9px] font-bold text-stone-500 mb-0.5 uppercase tracking-wider">From</label>
@@ -1473,6 +1472,7 @@ export default function AdminClient() {
             </div>
 
             <div className="bg-white border border-stone-200 rounded-lg shadow-sm overflow-hidden">
+              {/* ─── MOBILE CARDS ─── */}
               <ul className="lg:hidden divide-y divide-stone-100">
                 {filtered.length === 0 ? (
                   <li className="px-3 py-6 text-center text-xs text-black/50">No leads match these filters.</li>
@@ -1544,17 +1544,18 @@ export default function AdminClient() {
                 })}
               </ul>
 
+              {/* ─── DESKTOP TABLE (Cleaned up) ─── */}
               <div className="hidden lg:block overflow-x-auto">
-                <table className="w-full text-sm table-fixed min-w-[900px]">
+                <table className="w-full text-sm table-fixed min-w-[1000px]">
                   <thead>
                     <tr className="bg-stone-50 border-b border-stone-200 text-left">
-                      <th className="w-[24%] px-2.5 py-2 font-semibold text-black text-[10px] uppercase tracking-wider">Client</th>
-                      <th className="w-[16%] px-2.5 py-2 font-semibold text-black text-[10px] uppercase tracking-wider">Created By</th>
-                      <th className="w-[14%] px-2.5 py-2 font-semibold text-black text-[10px] uppercase tracking-wider">Industry</th>
-                      <th className="w-[12%] px-2.5 py-2 font-semibold text-black text-[10px] uppercase tracking-wider">Status</th>
-                      <th className="w-[14%] px-2.5 py-2 font-semibold text-black text-[10px] uppercase tracking-wider">Assigned</th>
-                      <th className="w-[12%] px-2.5 py-2 font-semibold text-black text-[10px] uppercase tracking-wider">Service</th>
-                      <th className="w-[8%] px-2.5 py-2 font-semibold text-black text-[10px] uppercase tracking-wider text-right">Actions</th>
+                      <th className="w-[22%] px-3 py-2 font-semibold text-black text-[10px] uppercase tracking-wider">Client</th>
+                      <th className="w-[14%] px-3 py-2 font-semibold text-black text-[10px] uppercase tracking-wider">Created By</th>
+                      <th className="w-[14%] px-3 py-2 font-semibold text-black text-[10px] uppercase tracking-wider">Industry</th>
+                      <th className="w-[12%] px-3 py-2 font-semibold text-black text-[10px] uppercase tracking-wider">Service</th>
+                      <th className="w-[12%] px-3 py-2 font-semibold text-black text-[10px] uppercase tracking-wider">Status</th>
+                      <th className="w-[14%] px-3 py-2 font-semibold text-black text-[10px] uppercase tracking-wider">Assigned</th>
+                      <th className="w-[12%] px-3 py-2 font-semibold text-black text-[10px] uppercase tracking-wider text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-stone-100">
@@ -1568,7 +1569,7 @@ export default function AdminClient() {
                       const unread = user ? unreadCountFor(i, user.name) : 0;
                       return (
                         <tr key={i._id} className="hover:bg-stone-50/50">
-                          <td className="px-2.5 py-2 min-w-0">
+                          <td className="px-3 py-2 min-w-0">
                             <div className="font-medium text-black text-[12px] truncate flex items-center gap-1">
                               <span className="truncate">{getLeadTitle(i)}</span>
                               {isInternationalLead(i) && (
@@ -1577,16 +1578,19 @@ export default function AdminClient() {
                             </div>
                             <div className="text-[10px] text-black/50 truncate">{getLeadSubtitle(i)}</div>
                           </td>
-                          <td className="px-2.5 py-2 min-w-0">
+                          <td className="px-3 py-2 min-w-0">
                             <div className="flex items-center gap-1 min-w-0">
                               <span className="text-[11px] text-stone-700 truncate">{creator}</span>
                               <span className={`px-1 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider border shrink-0 ${badge.cls}`}>{badge.label}</span>
                             </div>
                           </td>
-                          <td className="px-2.5 py-2 text-[11px] text-indigo-700 font-medium truncate">
+                          <td className="px-3 py-2 text-[11px] text-indigo-700 font-medium truncate">
                             {(i as any).industry || "—"}
                           </td>
-                          <td className="px-2.5 py-2">
+                          <td className="px-3 py-2 text-[11px] text-black/70 truncate">
+                            {i.serviceCategory || "General"}
+                          </td>
+                          <td className="px-3 py-2">
                             <select
                               value={i.status}
                               onChange={(e) => updateLead(i._id, { status: e.target.value })}
@@ -1595,7 +1599,7 @@ export default function AdminClient() {
                               {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
                             </select>
                           </td>
-                          <td className="px-2.5 py-2 min-w-0">
+                          <td className="px-3 py-2 min-w-0">
                             {isAdmin ? (
                               <select
                                 value={i.assignedTo || ""}
@@ -1609,8 +1613,7 @@ export default function AdminClient() {
                               <span className="text-[10px] text-black/70 truncate block">{i.assignedTo || "—"}</span>
                             )}
                           </td>
-                          <td className="px-2.5 py-2 text-[11px] text-black/70 truncate">{i.serviceCategory || "General"}</td>
-                          <td className="px-2.5 py-2">
+                          <td className="px-3 py-2">
                             <div className="flex items-center justify-end gap-0.5">
                               <IconButton label="Chat" onClick={() => openChat(i)} badge={unread > 0}>
                                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">

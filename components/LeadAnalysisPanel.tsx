@@ -56,14 +56,18 @@ export default function LeadAnalysisPanel({
 
   const [from, setFrom] = useState(daysAgoISO(30));
   const [to, setTo] = useState(todayISO());
+  const [industryFilter, setIndustryFilter] = useState(""); // ✅ NEW
   const [query, setQuery] = useState("");
   const [selectedLead, setSelectedLead] = useState<any>(null);
 
+  // ✅ NEW: Fetch from API whenever dates OR industry change
   useEffect(() => {
     setLoading(true);
     const params = new URLSearchParams();
     if (from) params.set("from", from);
     if (to) params.set("to", to);
+    if (industryFilter) params.set("industry", industryFilter);
+    
     fetch(`/api/admin/lead-analysis?${params.toString()}`)
       .then((r) => r.json())
       .then((json) => {
@@ -71,20 +75,29 @@ export default function LeadAnalysisPanel({
         setLoading(false);
       })
       .catch(() => setLoading(false));
-  }, [from, to]);
+  }, [from, to, industryFilter]);
+
+  // ✅ NEW: Extract unique industries from the loaded leads for the dropdown
+  const industryOptions = useMemo(() => {
+    if (!data?.leads) return [];
+    const set = new Set<string>();
+    data.leads.forEach((l: any) => {
+      if (l.industry && l.industry.trim()) set.add(l.industry.trim());
+    });
+    return Array.from(set).sort();
+  }, [data]);
 
   const filteredLeads = useMemo(() => {
     if (!data?.leads) return [];
     const q = query.trim().toLowerCase();
     if (!q) return data.leads;
     return data.leads.filter((l: any) => {
-      const hay = [l.fullName, l.email, l.phone, l.companyName, l.serviceCategory, l.status, l.consultantName, l.assignedTo]
+      const hay = [l.fullName, l.email, l.phone, l.companyName, l.serviceCategory, l.industry, l.status, l.consultantName, l.assignedTo]
         .filter(Boolean).join(" ").toLowerCase();
       return hay.includes(q);
     });
   }, [data, query]);
 
-  // ✅ FIX: Fully fetch the lead before editing so attachments aren't wiped
   const handleEditLead = async (lead: any) => {
     if (!onUpdateLead) return;
     setFetchingLead(true);
@@ -108,7 +121,7 @@ export default function LeadAnalysisPanel({
     <div className="space-y-4 sm:space-y-6 animate-in fade-in">
       {/* ─── DATE FILTER ─── */}
       <div className="bg-white rounded-2xl border border-stone-200 shadow-sm p-3 sm:p-4 space-y-3">
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
           <label className="flex flex-col gap-1">
             <span className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">From</span>
             <input
@@ -129,7 +142,20 @@ export default function LeadAnalysisPanel({
               className="px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
             />
           </label>
+          {/* ✅ NEW: Industry Filter */}
+          <label className="flex flex-col gap-1 col-span-2 lg:col-span-1">
+            <span className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">Industry</span>
+            <select
+              value={industryFilter}
+              onChange={(e) => setIndustryFilter(e.target.value)}
+              className="px-3 py-2 text-sm border border-stone-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+            >
+              <option value="">All Industries</option>
+              {industryOptions.map((ind) => <option key={ind} value={ind}>{ind}</option>)}
+            </select>
+          </label>
         </div>
+
         <div className="flex gap-1.5 overflow-x-auto pb-0.5">
           {[
             { label: "7d", fn: () => { setFrom(daysAgoISO(7)); setTo(todayISO()); } },
@@ -225,7 +251,7 @@ export default function LeadAnalysisPanel({
           </div>
           <input
             type="text"
-            placeholder="Search name, email, company…"
+            placeholder="Search name, email, industry, company…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
@@ -265,7 +291,7 @@ export default function LeadAnalysisPanel({
                     <div className="flex items-center gap-3 mt-2 text-[11px] text-stone-500">
                       <span className="truncate">{lead.serviceCategory || "—"}</span>
                       <span>·</span>
-                      <span className="truncate">{lead.assignedTo || "Unassigned"}</span>
+                      <span className="truncate text-indigo-600 font-medium">{lead.industry || "No Industry"}</span>
                       <span className="ml-auto shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold">
                         📋 {lead.auditLogs?.length || 0}
                       </span>
@@ -282,8 +308,8 @@ export default function LeadAnalysisPanel({
                   <tr className="text-[11px] uppercase tracking-wider text-stone-500 font-bold">
                     <th className="text-left px-5 py-3">Client</th>
                     <th className="text-left px-3 py-3">Service</th>
+                    <th className="text-left px-3 py-3">Industry</th>
                     <th className="text-left px-3 py-3">Status</th>
-                    <th className="text-left px-3 py-3">Consultant</th>
                     <th className="text-left px-3 py-3">Assigned</th>
                     <th className="text-left px-3 py-3">Created</th>
                     <th className="text-left px-3 py-3">Logs</th>
@@ -311,12 +337,12 @@ export default function LeadAnalysisPanel({
                         </p>
                       </td>
                       <td className="px-3 py-3 text-stone-700">{lead.serviceCategory || "—"}</td>
+                      <td className="px-3 py-3 text-stone-700 text-[11px] font-medium text-indigo-600">{lead.industry || "—"}</td>
                       <td className="px-3 py-3">
                         <span className={`inline-block px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full border ${STATUS_STYLES[lead.status] || "bg-stone-100 text-stone-700 border-stone-200"}`}>
                           {lead.status}
                         </span>
                       </td>
-                      <td className="px-3 py-3 text-stone-700">{lead.consultantName || "—"}</td>
                       <td className="px-3 py-3 text-stone-700">{lead.assignedTo || "Unassigned"}</td>
                       <td className="px-3 py-3 text-stone-500 text-[12px]">
                         {new Date(lead.createdAt).toLocaleDateString()}
@@ -378,7 +404,6 @@ function LeadDrilldownDrawer({
   const [tab, setTab] = useState<"data" | "audit">("data");
   const [actionFilter, setActionFilter] = useState<string | "">("");
 
-  // Lock body scroll on mobile while drawer is open
   useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -447,7 +472,6 @@ function LeadDrilldownDrawer({
       >
         {/* HEADER */}
         <div className="shrink-0 bg-gradient-to-br from-stone-900 via-stone-800 to-stone-900 text-white px-4 sm:px-5 pt-4 pb-3 sm:pb-4">
-          {/* Mobile grab handle */}
           <div className="mx-auto w-10 h-1 bg-white/30 rounded-full mb-3 sm:hidden" />
 
           <div className="flex items-start justify-between gap-3">
@@ -502,7 +526,6 @@ function LeadDrilldownDrawer({
             </div>
           </div>
 
-          {/* TABS — big tap targets */}
           <div className="mt-3 grid grid-cols-2 gap-1 bg-white/10 rounded-xl p-1">
             <button
               onClick={() => setTab("data")}
@@ -533,7 +556,6 @@ function LeadDrilldownDrawer({
             <LeadDataView lead={lead} />
           ) : (
             <>
-              {/* Drawer-local date filter */}
               <div className="bg-white rounded-xl border border-stone-200 shadow-sm p-3 space-y-3">
                 <div className="grid grid-cols-2 gap-2">
                   <label className="flex flex-col gap-1">
@@ -586,7 +608,6 @@ function LeadDrilldownDrawer({
                 )}
               </div>
 
-              {/* Timeline */}
               {logs.length === 0 ? (
                 <div className="text-center py-12 text-sm text-stone-500 bg-white border border-stone-200 rounded-xl">
                   No audit entries match this filter.
@@ -601,7 +622,6 @@ function LeadDrilldownDrawer({
                         </p>
                       </div>
                       <ol className="relative ml-2 space-y-2">
-                        {/* vertical line */}
                         <div className="absolute left-[13px] top-2 bottom-2 w-px bg-stone-200" aria-hidden />
                         {group.items.map((log, i) => {
                           const m = actionMeta(log.action);
@@ -664,6 +684,7 @@ function LeadDataView({ lead }: { lead: any }) {
         <Row label="Phone" value={lead.phone} />
         <Row label="Client Type" value={lead.clientType} />
         <Row label="Company" value={lead.companyName} />
+        <Row label="Industry" value={lead.industry} /> {/* ✅ ADDED HERE */}
         <Row label="Designation" value={lead.designation} />
         <Row label="Country" value={lead.country} />
         <Row label="Region" value={regionLabel} />

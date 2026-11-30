@@ -31,13 +31,18 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const from = parseDate(url.searchParams.get("from"), false);
   const to = parseDate(url.searchParams.get("to"), true);
+  const industryFilter = url.searchParams.get("industry")?.trim(); // ✅ NEW
 
   const leadQuery: any =
     session.role === "admin"
       ? {}
       : { $or: [{ assignedTo: session.name }, { createdById: session.userId }] };
 
-  // ✅ Fetch all fields including attachments
+  // ✅ Apply industry filter to the DB query if provided
+  if (industryFilter) {
+    leadQuery.industry = industryFilter;
+  }
+
   const allLeads = await Inquiry.find(leadQuery).sort({ createdAt: -1 }).lean();
 
   const inRange = (d?: Date | string | null) => {
@@ -101,7 +106,6 @@ export async function GET(req: Request) {
           note: log.details,
           date: log.timestamp,
           loggedBy: log.performedBy,
-          // ✅ Use companyName if it exists
           leadName: lead.companyName || lead.fullName,
           leadId: lead._id,
         });
