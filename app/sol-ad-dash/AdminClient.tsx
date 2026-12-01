@@ -16,6 +16,7 @@ import {
   PieChart, Pie, Cell,
 } from "recharts";
 import LeadAnalysisPanel from "@/components/LeadAnalysisPanel";
+import EnableNotifications from "@/components/EnableNotifications";
 
 type ServiceFilter =
   | "All"
@@ -759,6 +760,8 @@ export default function AdminClient() {
       <p className="hidden sm:block text-sm text-black/60 mt-0.5">
         Manage and track your client inquiries
       </p>
+            <EnableNotifications />
+
     </div>
 
     {/* Profile (same position for admin + employee, never fixed) */}

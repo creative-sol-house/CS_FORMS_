@@ -1,9 +1,11 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { cookies } from "next/headers";
 import { connectDB } from "@/lib/mongodb";
 import Inquiry from "@/lib/Inquiry";
 import User from "@/lib/User";
 import { verifySession } from "@/lib/auth";
+import { notifyStakeholders } from "@/lib/notify";
+
 import {
   sendMail,
   leadAssignedEmail,
@@ -27,6 +29,9 @@ async function getSession() {
 //       Supports ?industries=<q> for industry autocomplete
 //       Supports ?industry=<name> to filter leads by industry
 // ─────────────────────────────────────────────────────────────
+
+
+
 export async function GET(req: Request) {
   try {
     const session = await getSession();
@@ -259,7 +264,7 @@ export async function POST(req: Request) {
 // ─────────────────────────────────────────────────────────────
 // PATCH — update lead fields, notes, assignment, chat messages,
 //         read receipts, attachments, bulk-assign industry,
-//         and broadcast changes via SSE
+//         notify stakeholders on chat, and broadcast via SSE
 // ─────────────────────────────────────────────────────────────
 export async function PATCH(req: Request) {
   try {
@@ -528,8 +533,10 @@ export async function PATCH(req: Request) {
     }
 
     // ── Append new chat message ────────────────────────────────────────────
+    let sentChatText: string | null = null;
     if (newMessage && newMessage.trim().length > 0) {
       const text = newMessage.trim().slice(0, 4000);
+      sentChatText = text;
       updateQuery.$push = updateQuery.$push || {};
       updateQuery.$push.messages = {
         text,
@@ -613,6 +620,20 @@ export async function PATCH(req: Request) {
         { success: false, error: "Update failed" },
         { status: 500 }
       );
+
+    // ── Notify stakeholders on new chat message (after response) ───────────
+    if (sentChatText) {
+      const leadDoc = updated as any;
+      const chatText = sentChatText;
+      after(() =>
+        notifyStakeholders(leadDoc, session.userId, {
+          title: `Message on ${leadDoc.fullName || "lead"}`,
+          body: `${session.name}: ${chatText.slice(0, 100)}`,
+          url: `/leads/${leadDoc._id}`,
+          tag: `chat-${leadDoc._id}`,
+        })
+      );
+    }
 
     // ✅ NEW — keep the GlobalIndustry registry in sync with single-lead edits
     try {
