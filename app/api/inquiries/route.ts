@@ -36,7 +36,8 @@ export async function POST(req: Request) {
       createdById: "public-form",
       source: "form" as const,
 
-      // ✅ NEW — mandatory source name (server-enforced, public form)
+      // ✅ Source name — always set by the server for the public form.
+      // It is placed AFTER ...body, so anything the client sends is overridden.
       sourceName: "Website Form" as const,
       // sourceLink is optional and not applicable for the public form
 
@@ -49,7 +50,7 @@ export async function POST(req: Request) {
       submissionLocation,
       leadCreatedAt,
 
-      // ✅ NEW — public form does not schedule follow-ups; null by default
+      // ✅ Public form does not schedule follow-ups; null by default
       scheduledFollowUp: null,
 
       auditLogs: [
@@ -81,10 +82,10 @@ export async function POST(req: Request) {
     delete (payload as any).markRead;
     delete (payload as any)._id;
     delete (payload as any).auditLogs_override;
-    // ✅ strip any client attempts to set new fields
     delete (payload as any).scheduledFollowUp;
-    delete (payload as any).sourceName;
     delete (payload as any).sourceLink;
+    // NOTE: `sourceName` is intentionally NOT deleted here anymore —
+    // the server value above ("Website Form") must reach the database.
 
     const doc = await Inquiry.create(payload);
 

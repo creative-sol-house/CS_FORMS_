@@ -20,7 +20,7 @@ export interface IInquiry extends Omit<InquiryData, "scheduledFollowUp">, Docume
   followUps?: FollowUp[];
   attachments?: LeadAttachment[];
   // ✅ NEW
-  sourceName: string;
+  sourceName?: string;
 
   sourceLink?: string;
   scheduledFollowUp?: {
@@ -120,26 +120,8 @@ const InquirySchema = new Schema<IInquiry>(
       index: true,
     },
 
-    // ✅ NEW — mandatory source name + optional source link
-    sourceName: {
-      type: String,
-      required: true,
-      enum: [
-        "Website Form",
-        "Facebook",
-        "Instagram",
-        "LinkedIn",
-        "WhatsApp",
-        "Referral",
-        "Cold Call",
-        "Walk-in",
-        "Email Campaign",
-        "Google Ads",
-        "Other",
-      ],
-      trim: true,
-      index: true,
-    },
+  // lib/Inquiry.ts
+sourceName: { type: String, trim: true, default: "Website Form" },
     sourceLink: {
       type: String,
       trim: true,

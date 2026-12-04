@@ -166,7 +166,7 @@ export interface InquiryData {
   source?: "form" | "manual" | "import";
 
   // ✅ NEW — mandatory source name + optional source link
-  sourceName: string;
+  sourceName?: string;
 
   sourceLink?: string;
 
