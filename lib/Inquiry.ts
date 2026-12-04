@@ -1,7 +1,14 @@
 import mongoose, { Schema, Document, Model } from "mongoose";
-import { InquiryData, SubmissionLocation, AuditLog, FollowUp, LeadAttachment } from "./types";
+import {
+  InquiryData,
+  SubmissionLocation,
+  AuditLog,
+  FollowUp,
+  LeadAttachment,
+  LeadSourceName,
+} from "./types";
 
-export interface IInquiry extends InquiryData, Document {
+export interface IInquiry extends Omit<InquiryData, "scheduledFollowUp">, Document {
   assignedTo?: string;
   status: string;
   notes: string;
@@ -12,54 +19,93 @@ export interface IInquiry extends InquiryData, Document {
   submissionLocation?: SubmissionLocation;
   followUps?: FollowUp[];
   attachments?: LeadAttachment[];
-}
+  // ✅ NEW
+  sourceName: string;
 
-// ✅ NEW SUB-SCHEMA
+  sourceLink?: string;
+  scheduledFollowUp?: {
+    date: Date;
+    time: string;
+    note?: string;
+    createdBy?: string;
+    createdAt?: Date;
+      status?: "pending" | "completed"; 
+
+  };
+}
+// ✅ NEW SUB-SCHEMA — social links
 const SocialLinkSchema = new Schema(
   {
     name: { type: String, trim: true },
-    url:  { type: String, trim: true },
+    url: { type: String, trim: true },
   },
   { _id: false }
 );
 
 const SubmissionLocationSchema = new Schema<SubmissionLocation>(
-  { ip: String, city: String, region: String, country: String, latitude: String, longitude: String, userAgent: String, referer: String },
+  {
+    ip: String,
+    city: String,
+    region: String,
+    country: String,
+    latitude: String,
+    longitude: String,
+    userAgent: String,
+    referer: String,
+  },
   { _id: false }
 );
 
 const MessageSchema = new Schema(
   {
-    text:       { type: String, required: true, trim: true, maxlength: 4000 },
-    sender:     { type: String, required: true, trim: true },
+    text: { type: String, required: true, trim: true, maxlength: 4000 },
+    sender: { type: String, required: true, trim: true },
     senderRole: { type: String, enum: ["admin", "business_developer"] },
-    timestamp:  { type: Date, default: Date.now },
-    readBy:     [{ type: String, trim: true }],
-  }, 
+    timestamp: { type: Date, default: Date.now },
+    readBy: [{ type: String, trim: true }],
+  },
+  { _id: true }
+);
+
+// ✅ NEW SUB-SCHEMA — next scheduled call
+const ScheduledFollowUpSchema = new Schema(
+  {
+    date: { type: Date, required: true },
+    time: { type: String, required: true, trim: true }, // "HH:mm"
+    note: { type: String, trim: true, default: "" },
+    createdBy: { type: String, trim: true },
+    createdAt: { type: Date, default: Date.now },
+      status: { type: String, enum: ["pending", "completed"], default: "pending" },
+
+  },
   { _id: true }
 );
 
 const InquirySchema = new Schema<IInquiry>(
   {
-    serviceCategory: { type: String, enum: ["Automation Software", "Web Development", "Logo Design", "Digital Marketing"] },
-    fullName: { type: String,  trim: true },
+    serviceCategory: {
+      type: String,
+      enum: ["Automation Software", "Web Development", "Logo Design", "Digital Marketing"],
+    },
+    fullName: { type: String, trim: true },
     email: { type: String, trim: true, lowercase: true },
     phone: { type: String, required: true, trim: true },
     clientType: { type: String, required: true, enum: ["Individual", "Business"] },
     consultantName: { type: String, required: true, trim: true },
     consultantId: { type: String, trim: true },
-        // ✅ NEW FIELDS
+
+    // ✅ NEW FIELDS
     country: { type: String, trim: true },
     industry: { type: String, trim: true, default: "", index: true },
     isInternationalClient: { type: Boolean, default: false, index: true },
-clientRegion: {
-  type: String,
-  enum: ["Local", "International"],
-  default: "Local",
-  index: true,
-},
+    clientRegion: {
+      type: String,
+      enum: ["Local", "International"],
+      default: "Local",
+      index: true,
+    },
     companyWebsite: { type: String, trim: true },
-    socialLinks: { type: [SocialLinkSchema], default: [] },   // ← array of {name, url}
+    socialLinks: { type: [SocialLinkSchema], default: [] },
     location: { type: String, trim: true },
     jobTitle: { type: String, trim: true },
     clientRequirements: { type: String, trim: true },
@@ -72,6 +118,32 @@ clientRegion: {
       enum: ["form", "manual", "import"],
       default: "manual",
       index: true,
+    },
+
+    // ✅ NEW — mandatory source name + optional source link
+    sourceName: {
+      type: String,
+      required: true,
+      enum: [
+        "Website Form",
+        "Facebook",
+        "Instagram",
+        "LinkedIn",
+        "WhatsApp",
+        "Referral",
+        "Cold Call",
+        "Walk-in",
+        "Email Campaign",
+        "Google Ads",
+        "Other",
+      ],
+      trim: true,
+      index: true,
+    },
+    sourceLink: {
+      type: String,
+      trim: true,
+      default: "",
     },
 
     companyName: { type: String, trim: true },
@@ -136,16 +208,44 @@ clientRegion: {
     subscribeUpdates: { type: Boolean, default: false },
 
     assignedTo: { type: String, trim: true, default: "" },
-    status: { type: String, enum: ["Interested", "Pending", "Call Back", "Approved", "Not Interested"], default: "Pending" },
+
+    // ✅ UPDATED — added "Select" and "Reached Out", default is "Select"
+  status: {
+  type: String,
+  enum: [
+    "Select",          // ✅ must be here
+    "Reached Out",     // ✅ must be here
+    "Interested",
+    "Pending",
+    "Call Back",
+    "Approved",
+    "Not Interested",
+  ],
+  default: "Select",
+},
+
     notes: { type: String, default: "" },
-    
+
     messages: { type: [MessageSchema], default: [] },
 
-    communicationMode: { type: String, enum: ["Call", "WhatsApp Msg", "WhatsApp Call", "Text Msg", "Email", "Zoom Meeting", "Onsite Meeting"] },
+    communicationMode: {
+      type: String,
+      enum: ["Call", "WhatsApp Msg", "WhatsApp Call", "Text Msg", "Email", "Zoom Meeting", "Onsite Meeting"],
+    },
     onsiteAddress: { type: String, default: "" },
-    auditLogs: [{ action: { type: String, required: true }, details: { type: String }, performedBy: { type: String, required: true }, timestamp: { type: Date, default: Date.now } }],
+    auditLogs: [
+      {
+        action: { type: String, required: true },
+        details: { type: String },
+        performedBy: { type: String, required: true },
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
     submissionLocation: { type: SubmissionLocationSchema, default: {} },
-    
+
+    // ✅ NEW — next scheduled call
+    scheduledFollowUp: { type: ScheduledFollowUpSchema, default: null },
+
     attachments: [
       {
         url: String,
@@ -171,5 +271,12 @@ clientRegion: {
   { timestamps: true }
 );
 
-const Inquiry: Model<IInquiry> = mongoose.models.Inquiry || mongoose.model<IInquiry>("Inquiry", InquirySchema);
+
+if (process.env.NODE_ENV !== "production") {
+  delete (mongoose.models as any).Inquiry;
+}
+
+const Inquiry: Model<IInquiry> =
+  mongoose.models.Inquiry || mongoose.model<IInquiry>("Inquiry", InquirySchema);
+
 export default Inquiry;

@@ -1,9 +1,10 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { connectDB } from "@/lib/mongodb";
 import Inquiry from "@/lib/Inquiry";
 import { resolveLocation } from "@/lib/location";
 import User from "@/lib/User";
 import { sendMail, leadCreatedByDeveloperEmail } from "@/lib/mailer";
+import { notifyLeadCreated } from "@/lib/notify";
 import { broadcastLeadUpdate } from "@/app/api/admin/inquiries/stream/route";
 
 export async function POST(req: Request) {
@@ -35,14 +36,21 @@ export async function POST(req: Request) {
       createdById: "public-form",
       source: "form" as const,
 
-      // ✅ Server defaults
-      status: "Pending" as const,
+      // ✅ NEW — mandatory source name (server-enforced, public form)
+      sourceName: "Website Form" as const,
+      // sourceLink is optional and not applicable for the public form
+
+      // ✅ Server defaults — new default status is "Select"
+      status: "Select" as const,
       assignedTo: "",
       notes: "",
       messages: [],
       attachments: Array.isArray(body.attachments) ? body.attachments : [],
       submissionLocation,
       leadCreatedAt,
+
+      // ✅ NEW — public form does not schedule follow-ups; null by default
+      scheduledFollowUp: null,
 
       auditLogs: [
         {
@@ -73,8 +81,16 @@ export async function POST(req: Request) {
     delete (payload as any).markRead;
     delete (payload as any)._id;
     delete (payload as any).auditLogs_override;
+    // ✅ strip any client attempts to set new fields
+    delete (payload as any).scheduledFollowUp;
+    delete (payload as any).sourceName;
+    delete (payload as any).sourceLink;
 
     const doc = await Inquiry.create(payload);
+
+    after(() =>
+      notifyLeadCreated(doc, "public-form", "Website Form", true)
+    );
 
     // ── Notify every admin (non-blocking)
     try {

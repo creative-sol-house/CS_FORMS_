@@ -18,24 +18,24 @@ export const metadata: Metadata = {
   title: "Leads | Creative Sol House",
   description: "Creative Sol House Lead Management System",
 
-  manifest: "/sol-ad-dash/manifest.webmanifest",
+  manifest: "/manifest.webmanifest",
 
   icons: {
     icon: [
       {
-        url: "/sol-ad-dash/icons/icon-192-v2.png",
+        url: "/icons/icon-192-v2.png",
         sizes: "192x192",
         type: "image/png",
       },
       {
-        url: "/sol-ad-dash/icons/icon-512-v2.png",
+        url: "/icons/icon-512-v2.png",
         sizes: "512x512",
         type: "image/png",
       },
     ],
     apple: [
       {
-        url: "/sol-ad-dash/icons/apple-touch-icon.png",
+        url: "/icons/apple-touch-icon.png",
         sizes: "180x180",
         type: "image/png",
       },

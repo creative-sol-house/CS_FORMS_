@@ -8,6 +8,8 @@ import {
   CommunicationMode,
   LeadAttachment,
   SocialLink,
+  LeadSourceName,
+  ScheduledFollowUp,
 } from "@/lib/types";
 import FileUpload from "@/components/FileUpload";
 import IndustrySelect from "./IndustrySelect";
@@ -40,24 +42,10 @@ const CONTACT_METHODS: CommunicationMode[] = [
   "Call", "WhatsApp Msg", "WhatsApp Call", "Text Msg", "Email", "Zoom Meeting", "Onsite Meeting",
 ];
 
-/* ✅ NEW: Common social platforms for the dropdown */
 const SOCIAL_PLATFORMS = [
-  "Facebook",
-  "Instagram",
-  "LinkedIn",
-  "Twitter / X",
-  "YouTube",
-  "TikTok",
-  "WhatsApp",
-  "Telegram",
-  "Pinterest",
-  "Snapchat",
-  "Threads",
-  "Reddit",
-  "Other",
+  "Facebook", "Instagram", "LinkedIn", "Twitter / X", "YouTube", "TikTok", "WhatsApp", "Telegram", "Pinterest", "Snapchat", "Threads", "Reddit", "Other",
 ];
 
-/* ✅ NEW: All countries (ISO names) */
 const COUNTRIES = [
   "Afghanistan", "Albania", "Algeria", "Andorra", "Angola", "Antigua and Barbuda",
   "Argentina", "Armenia", "Australia", "Austria", "Azerbaijan", "Bahamas", "Bahrain",
@@ -97,7 +85,6 @@ interface Props {
   consultantName: string;
   consultantId: string;
   lockedService?: ServiceCategory;
-  /** If provided → edit mode */
   leadId?: string;
   initialData?: Partial<InquiryData>;
   onClose: () => void;
@@ -106,10 +93,6 @@ interface Props {
 
 type Step = 0 | 1 | 2 | 3 | 4;
 
-/**
- * ✅ Helper — wraps POST/PATCH and transparently retries with `forceIndustry: true`
- * when the server returns `409 { needsConfirmation: true }` (similar industry exists).
- */
 async function submitWithIndustryGuard(
   url: string,
   method: "POST" | "PATCH",
@@ -142,6 +125,27 @@ async function submitWithIndustryGuard(
   return json;
 }
 
+// ✅ NEW: Safe helper to combine Date and Time into a single local absolute Instant
+function getCombinedDateTime(dateStr: string, timeStr: string): Date | null {
+  if (!dateStr || !timeStr) return null;
+  
+  // dateStr is "YYYY-MM-DD", timeStr is "HH:mm"
+  const [year, month, day] = dateStr.split("-").map(Number);
+  const [hours, minutes] = timeStr.split(":").map(Number);
+  
+  // Creates a Date in the user's local timezone, avoiding UTC midnight bugs
+  return new Date(year, month - 1, day, hours, minutes, 0, 0);
+}
+
+const emptySchedule = (): ScheduledFollowUp => ({
+  date: "",
+  time: "",
+  note: "",
+  createdBy: "",
+  createdAt: "",
+  status: "pending",
+});
+
 export default function LeadForm({
   consultantName,
   consultantId,
@@ -164,15 +168,21 @@ export default function LeadForm({
     consultantName,
     agreeToTerms: true,
     subscribeUpdates: false,
-    country: "Pakistan", // ✅ SET DEFAULT TO PAKISTAN
+    country: "Pakistan",
     leadCreatedAt: initialData?.leadCreatedAt || new Date().toISOString(),
     socialLinks: initialData?.socialLinks || [],
-    ...initialData, // (If editing, initialData will override this default)
+    sourceName: (initialData?.sourceName as string) || "Website Form",
+    sourceLink: initialData?.sourceLink || "",
+    scheduledFollowUp: initialData?.scheduledFollowUp || undefined,
+    ...initialData,
   }));
 
-  // ✅ NEW — industry state (lives in `data.industry` too, kept in sync below)
   const [industry, setIndustryState] = useState<string>(
     (initialData as any)?.industry || ""
+  );
+
+  const [schedule, setSchedule] = useState<ScheduledFollowUp>(
+    initialData?.scheduledFollowUp || emptySchedule()
   );
 
   const [attachments, setAttachments] = useState<LeadAttachment[]>(
@@ -182,10 +192,20 @@ export default function LeadForm({
   const set = <K extends keyof InquiryData>(k: K, v: InquiryData[K]) =>
     setData((d) => ({ ...d, [k]: v }));
 
-  // ✅ Keep `data.industry` in lockstep with the local `industry` state
   const setIndustry = (v: string) => {
     setIndustryState(v);
     setData((d) => ({ ...d, industry: v } as Partial<InquiryData>));
+  };
+
+  const setScheduleField = <K extends keyof ScheduledFollowUp>(
+    k: K,
+    v: ScheduledFollowUp[K]
+  ) => {
+    setSchedule((s) => {
+      const next = { ...s, [k]: v };
+      setData((d) => ({ ...d, scheduledFollowUp: next } as Partial<InquiryData>));
+      return next;
+    });
   };
 
   const stepErrors = useMemo(() => {
@@ -198,9 +218,37 @@ export default function LeadForm({
       if (!data.phone?.trim()) e.phone = "Required";
       else if (!/^[+\d][\d\s\-()]{5,}$/.test(data.phone)) e.phone = "Invalid phone";
       if (!data.country?.trim()) e.country = "Required";
+      if (!data.sourceName?.trim()) e.sourceName = "Required";
+      if (data.sourceLink?.trim() && !/^https?:\/\/.+/i.test(data.sourceLink.trim())) {
+        e.sourceLink = "Must start with http:// or https://";
+      }
+    }
+    
+    // ✅ FIX: Properly combine Date + Time before validating
+    if (schedule.date || schedule.time || schedule.note) {
+      if (!schedule.date) {
+        e["schedule.date"] = "Date is required";
+      } else if (!schedule.time) {
+        e["schedule.time"] = "Time is required";
+      } else {
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(schedule.time)) {
+          e["schedule.time"] = "Use HH:mm (24h)";
+        } else {
+          const combined = getCombinedDateTime(
+            schedule.date.split("T")[0], 
+            schedule.time
+          );
+          if (!combined) {
+            e["schedule.date"] = "Invalid date/time";
+          } else if (combined.getTime() <= Date.now()) {
+            e["schedule.date"] = "Must be in the future";
+          }
+        }
+      }
     }
     return e;
-  }, [data, step]);
+  }, [data, step, schedule]);
+  
   const canAdvance = Object.keys(stepErrors).length === 0;
 
   const submit = async () => {
@@ -213,11 +261,22 @@ export default function LeadForm({
         data.country.trim() !== "" &&
         data.country.trim() !== LOCAL_COUNTRY;
 
-      // ── EDIT MODE: diff against initialData, send only changes ──────────
+      // ✅ FIX: Build the exact absolute instant to send to the server
+      const hasSchedule = !!schedule.date && !!schedule.time;
+      const schedulePayload = hasSchedule
+        ? {
+            date: getCombinedDateTime(
+              schedule.date.split("T")[0], 
+              schedule.time
+            )!.toISOString(),
+            time: schedule.time,
+            note: schedule.note || "",
+          }
+        : undefined;
+
       if (isEdit && initialData) {
         const updates: Record<string, any> = {};
 
-        // User-editable fields to consider
         const fieldsToCheck = Object.keys(data).filter(
           (k) =>
             ![
@@ -237,7 +296,6 @@ export default function LeadForm({
           }
         }
 
-        // ✅ Industry — include explicitly in case `data.industry` didn't diff
         if (
           industry.trim() !== "" &&
           industry.trim() !== ((initialData as any)?.industry || "").trim()
@@ -245,18 +303,35 @@ export default function LeadForm({
           updates.industry = industry.trim();
         }
 
-        // Service category changed?
+        // ✅ FIX: Correctly diff the schedule
+        if (schedulePayload) {
+          const prev = initialData.scheduledFollowUp;
+          const changed =
+            !prev ||
+            new Date(prev.date).getTime() !== new Date(schedulePayload.date).getTime() ||
+            prev.time !== schedulePayload.time ||
+            (prev.note || "") !== schedulePayload.note;
+          if (changed) {
+            updates.scheduledFollowUp = schedulePayload;
+          }
+        } else if (
+          initialData.scheduledFollowUp &&
+          !schedule.date &&
+          !schedule.time
+        ) {
+          // User cleared the schedule → send null
+          updates.scheduledFollowUp = null;
+        }
+
         if (serviceCategory && serviceCategory !== initialData.serviceCategory) {
           updates.serviceCategory = serviceCategory;
         }
 
-        // Country changed → recompute region flags
         if (updates.country !== undefined) {
           updates.isInternationalClient = isInternationalClient;
           updates.clientRegion = isInternationalClient ? "International" : "Local";
         }
 
-        // Lead created date changed?
         if (
           data.leadCreatedAt &&
           initialData.leadCreatedAt &&
@@ -265,7 +340,6 @@ export default function LeadForm({
           updates.leadCreatedAt = data.leadCreatedAt;
         }
 
-        // ── Attachments: compare by publicId, only send if actually changed
         const prevIds = (initialData.attachments || [])
           .map((a: any) => a?.publicId)
           .filter(Boolean)
@@ -280,7 +354,6 @@ export default function LeadForm({
           updates.attachments = attachments;
         }
 
-        // Nothing changed → just close
         if (Object.keys(updates).length === 0) {
           onClose();
           return;
@@ -298,8 +371,8 @@ export default function LeadForm({
         return;
       }
 
-      // ── CREATE MODE: send full payload ──────────────────────────────────
-      const body = {
+      // Create mode
+      const body: Record<string, any> = {
         ...data,
         industry: industry.trim(),
         country: data.country?.trim() || "",
@@ -311,7 +384,11 @@ export default function LeadForm({
         consultantId,
         createdBy: consultantName,
         createdById: consultantId,
+        sourceName: data.sourceName,
+        sourceLink: (data.sourceLink || "").trim(),
       };
+      
+      if (schedulePayload) body.scheduledFollowUp = schedulePayload;
 
       const json = await submitWithIndustryGuard(
         "/api/admin/inquiries",
@@ -336,11 +413,7 @@ export default function LeadForm({
   }, [step, startingService]);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6"
-      role="dialog"
-      aria-modal="true"
-    >
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6" role="dialog" aria-modal="true">
       <div className="absolute inset-0 bg-stone-950/60 backdrop-blur-sm" aria-hidden="true" />
 
       <div className="relative w-full sm:max-w-3xl bg-white sm:rounded-2xl rounded-t-2xl shadow-2xl overflow-hidden flex flex-col max-h-[95vh] sm:max-h-[94vh] ring-1 ring-stone-900/5">
@@ -352,67 +425,28 @@ export default function LeadForm({
                 {isEdit ? "Edit Lead" : "New Lead"} · Step {step + 1} of {startingService ? 4 : 5}
               </p>
               <h2 className="text-lg sm:text-2xl font-semibold mt-0.5 truncate">
-                {step === 0
-                  ? "What service is this for?"
-                  : step === 1
-                  ? "Client details"
-                  : step === 2
-                  ? "Project details"
-                  : step === 3
-                  ? "Extra content"
-                  : "Review & submit"}
+                {step === 0 ? "What service is this for?" : step === 1 ? "Client details" : step === 2 ? "Project details" : step === 3 ? "Extra content" : "Review & submit"}
               </h2>
               <p className="text-xs sm:text-sm text-indigo-100 mt-1 truncate">
-                {serviceCategory
-                  ? `${serviceCategory} · ${data.consultantName || consultantName}`
-                  : "Pick a category to begin."}
+                {serviceCategory ? `${serviceCategory} · ${data.consultantName || consultantName}` : "Pick a category to begin."}
               </p>
             </div>
-            <button
-              onClick={onClose}
-              aria-label="Close"
-              className="shrink-0 rounded-full p-2 hover:bg-white/15 transition-colors"
-            >
+            <button onClick={onClose} aria-label="Close" className="shrink-0 rounded-full p-2 hover:bg-white/15 transition-colors">
               <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
               </svg>
             </button>
           </div>
           <div className="mt-4 h-1.5 bg-white/20 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-white rounded-full transition-all duration-500 ease-out"
-              style={{ width: `${progress}%` }}
-            />
+            <div className="h-full bg-white rounded-full transition-all duration-500 ease-out" style={{ width: `${progress}%` }} />
           </div>
         </div>
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 sm:py-6">
-          {step === 0 && (
-            <StepService
-              value={serviceCategory}
-              onChange={(s) => {
-                setServiceCategory(s);
-                setStep(1);
-              }}
-            />
-          )}
-          {step === 1 && (
-            <StepClient
-              data={data}
-              set={set}
-              errors={stepErrors}
-              industry={industry}
-              setIndustry={setIndustry}
-            />
-          )}
-          {step === 2 && serviceCategory && (
-            <StepServiceDetails
-              service={serviceCategory}
-              data={data}
-              set={set}
-            />
-          )}
+          {step === 0 && <StepService value={serviceCategory} onChange={(s) => { setServiceCategory(s); setStep(1); }} />}
+          {step === 1 && <StepClient data={data} set={set} errors={stepErrors} industry={industry} setIndustry={setIndustry} />}
+          {step === 2 && serviceCategory && <StepServiceDetails service={serviceCategory} data={data} set={set} />}
           {step === 3 && <StepAttachments value={attachments} onChange={setAttachments} />}
           {step === 4 && (
             <StepReview
@@ -421,47 +455,29 @@ export default function LeadForm({
               consultantName={data.consultantName || consultantName}
               set={set}
               attachments={attachments}
+              schedule={schedule}
+              setScheduleField={setScheduleField}
+              errors={stepErrors}
             />
           )}
         </div>
 
         {/* Footer */}
         <div className="shrink-0 border-t border-stone-200 bg-stone-50 px-4 sm:px-6 py-3 sm:py-4">
-          {err && (
-            <div className="mb-3 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
-              {err}
-            </div>
-          )}
+          {err && <div className="mb-3 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">{err}</div>}
           <div className="flex items-center justify-between gap-2">
-            <button
-              onClick={() => {
-                if (step === 0) onClose();
-                else setStep((s) => (s - 1) as Step);
-              }}
-              className="px-3 sm:px-4 py-2 text-sm font-semibold text-stone-700 hover:text-stone-900 rounded-lg hover:bg-stone-200/60 transition-colors"
-            >
+            <button onClick={() => { if (step === 0) onClose(); else setStep((s) => (s - 1) as Step); }} className="px-3 sm:px-4 py-2 text-sm font-semibold text-stone-700 hover:text-stone-900 rounded-lg hover:bg-stone-200/60 transition-colors">
               {step === 0 ? "Cancel" : "← Back"}
             </button>
-
             <div className="flex items-center gap-2">
               {step < 4 && (
-                <button
-                  onClick={() => setStep((s) => (s + 1) as Step)}
-                  disabled={step === 1 && !canAdvance}
-                  className="px-4 sm:px-5 py-2.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >
+                <button onClick={() => setStep((s) => (s + 1) as Step)} disabled={step === 1 && !canAdvance} className="px-4 sm:px-5 py-2.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
                   Continue →
                 </button>
               )}
               {step === 4 && (
-                <button
-                  onClick={submit}
-                  disabled={saving}
-                  className="px-4 sm:px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold disabled:opacity-50 transition-colors flex items-center gap-2"
-                >
-                  {saving && (
-                    <span className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" />
-                  )}
+                <button onClick={submit} disabled={saving || !canAdvance} className="px-4 sm:px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold disabled:opacity-50 transition-colors flex items-center gap-2">
+                  {saving && <span className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" />}
                   {saving ? "Saving…" : isEdit ? "Save Changes" : "Create Lead"}
                 </button>
               )}
@@ -480,30 +496,14 @@ function StepService({ value, onChange }: { value?: ServiceCategory; onChange: (
       {SERVICES.map((s) => {
         const active = value === s.value;
         return (
-          <button
-            key={s.value}
-            onClick={() => onChange(s.value)}
-            className={`group relative text-left p-5 rounded-xl border-2 transition-all duration-200 ${
-              active
-                ? "border-indigo-600 bg-indigo-50/60 shadow-sm"
-                : "border-stone-200 hover:border-indigo-400 hover:bg-indigo-50/30"
-            }`}
-          >
+          <button key={s.value} onClick={() => onChange(s.value)} className={`group relative text-left p-5 rounded-xl border-2 transition-all duration-200 ${active ? "border-indigo-600 bg-indigo-50/60 shadow-sm" : "border-stone-200 hover:border-indigo-400 hover:bg-indigo-50/30"}`}>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="font-semibold text-stone-900 text-sm">{s.label}</p>
                 <p className="text-xs text-stone-500 mt-1 leading-relaxed">{s.desc}</p>
               </div>
-              <span
-                className={`shrink-0 w-5 h-5 rounded-full border-2 flex items-center justify-center ${
-                  active ? "border-indigo-600 bg-indigo-600" : "border-stone-300 group-hover:border-indigo-400"
-                }`}
-              >
-                {active && (
-                  <svg className="w-3 h-3 text-white" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                )}
+              <span className={`shrink-0 w-5 h-5 rounded-full border-2 flex items-center justify-center ${active ? "border-indigo-600 bg-indigo-600" : "border-stone-300 group-hover:border-indigo-400"}`}>
+                {active && <svg className="w-3 h-3 text-white" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>}
               </span>
             </div>
           </button>
@@ -514,127 +514,70 @@ function StepService({ value, onChange }: { value?: ServiceCategory; onChange: (
 }
 
 /* ─────────────── Step 1 ─────────────── */
-function StepClient({
-  data, set, errors, industry, setIndustry,
-}: {
-  data: Partial<InquiryData>;
-  set: <K extends keyof InquiryData>(k: K, v: InquiryData[K]) => void;
-  errors: Record<string, string>;
-  industry: string;
-  setIndustry: (v: string) => void;
-}) {
+function StepClient({ data, set, errors, industry, setIndustry }: any) {
   return (
     <div className="space-y-5">
       <SectionHeader title="Client information" subtitle="Basic details so we can reach them." />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Field label="Full name">
-          <TextInput value={data.fullName || ""} onChange={(v) => set("fullName", v)} placeholder="Jane Doe" autoFocus />
+          <TextInput value={data.fullName || ""} onChange={(v: string) => set("fullName", v)} placeholder="Jane Doe" autoFocus />
         </Field>
         <Field label="Client type" required>
-          <Select
-            value={data.clientType || "Business"}
-            onChange={(v) => set("clientType", v as ClientType)}
-            options={[{ value: "Individual", label: "Individual" }, { value: "Business", label: "Business" }]}
-          />
+          <Select value={data.clientType || "Business"} onChange={(v: string ) => set("clientType", v as ClientType)} options={[{ value: "Individual", label: "Individual" }, { value: "Business", label: "Business" }]} />
         </Field>
         <Field label="Email" error={errors.email}>
-          <TextInput type="email" value={data.email || ""} onChange={(v) => set("email", v)} placeholder="jane@company.com" />
+          <TextInput type="email" value={data.email || ""} onChange={(v: string) => set("email", v)} placeholder="jane@company.com" />
         </Field>
         <Field label="Phone" required error={errors.phone}>
-          <TextInput type="tel" value={data.phone || ""} onChange={(v) => set("phone", v)} placeholder="+1 555 123 4567" />
+          <TextInput type="tel" value={data.phone || ""} onChange={(v: string) => set("phone", v)} placeholder="+1 555 123 4567" />
         </Field>
-
         <Field label="Country" required error={errors.country}>
-          <SearchableSelect
-            value={data.country || ""}
-            onChange={(v) => set("country", v)}
-            options={COUNTRIES}
-            placeholder="Search country…"
-          />
+          <SearchableSelect value={data.country || ""} onChange={(v: string) => set("country", v)} options={COUNTRIES} placeholder="Search country…" />
           {data.country && data.country !== "Pakistan" && (
             <p className="mt-1 text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 inline-flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-              Will be tagged as <strong>International Client</strong>
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" /> Will be tagged as <strong>International Client</strong>
             </p>
           )}
         </Field>
-
-        {/* ✅ Location */}
         <Field label="Location (City / Region)">
-          <TextInput
-            value={data.location || ""}
-            onChange={(v) => set("location", v)}
-            placeholder="e.g. Karachi, Sindh"
-          />
+          <TextInput value={data.location || ""} onChange={(v: string) => set("location", v)} placeholder="e.g. Karachi, Sindh" />
         </Field>
-
         <Field label="Company name required" required error={errors.companyName}>
-          <TextInput value={data.companyName || ""} onChange={(v) => set("companyName", v)} placeholder="Acme Inc. " />
+          <TextInput value={data.companyName || ""} onChange={(v: string) => set("companyName", v)} placeholder="Acme Inc. " />
         </Field>
-
-        {/* ✅ NEW — Industry (global dropdown with typo warning) */}
         <div className="sm:col-span-2">
-          <IndustrySelect
-            value={industry}
-            onChange={(v) => setIndustry(v)}
-          />
+          <IndustrySelect value={industry} onChange={(v: string) => setIndustry(v)} />
         </div>
-
-        {/* ✅ Job Title */}
         <Field label="Job Title">
-          <TextInput
-            value={data.jobTitle || ""}
-            onChange={(v) => set("jobTitle", v)}
-            placeholder="e.g. Marketing Manager"
-          />
+          <TextInput value={data.jobTitle || ""} onChange={(v: string) => set("jobTitle", v)} placeholder="e.g. Marketing Manager" />
         </Field>
-
         <Field label="Designation">
-          <TextInput value={data.designation || ""} onChange={(v) => set("designation", v)} placeholder="Marketing Head" />
+          <TextInput value={data.designation || ""} onChange={(v: string) => set("designation", v)} placeholder="Marketing Head" />
         </Field>
-
-        {/* ✅ Company Website */}
         <Field label="Company Website">
-          <TextInput
-            type="url"
-            value={data.companyWebsite || ""}
-            onChange={(v) => set("companyWebsite", v)}
-            placeholder="https://company.com"
-          />
+          <TextInput type="url" value={data.companyWebsite || ""} onChange={(v: string) => set("companyWebsite", v)} placeholder="https://company.com" />
         </Field>
-
         <Field label="Lead Created" required>
-          <input
-            type="datetime-local"
-            value={toDatetimeLocal(data.leadCreatedAt)}
-            onChange={(e) => set("leadCreatedAt", new Date(e.target.value).toISOString())}
-            className={`${inputBase} border-stone-300 hover:border-stone-400`}
-          />
+          <input type="datetime-local" value={toDatetimeLocal(data.leadCreatedAt)} onChange={(e) => set("leadCreatedAt", new Date(e.target.value).toISOString())} className={`${inputBase} border-stone-300 hover:border-stone-400`} />
+        </Field>
+        <Field label="Lead source" required error={errors.sourceName}>
+          <input list="lead-source-suggestions" value={data.sourceName || ""} onChange={(e) => set("sourceName", e.target.value)} placeholder="e.g. Facebook, Referral, Trade Show 2025…" className={`${inputBase} border-stone-300 hover:border-stone-400`} />
+        </Field>
+        <Field label="Source link" error={errors.sourceLink}>
+          <TextInput type="url" value={data.sourceLink || ""} onChange={(v: string) => set("sourceLink", v)} placeholder="https://… (optional)" />
         </Field>
       </div>
-
-      {/* ✅ Social links — full-width, dropdown + custom */}
       <div>
         <SectionHeader title="Social Links" subtitle="Add platform names and their URLs (if no website)." />
         <div className="mt-3">
-          <SocialLinksInput
-            value={data.socialLinks}
-            onChange={(v) => set("socialLinks", v)}
-          />
+          <SocialLinksInput value={data.socialLinks} onChange={(v: SocialLink[]) => set("socialLinks", v)} />
         </div>
       </div>
-
-      {/* ✅ Client requirements */}
       <div>
         <SectionHeader title="Client Requirements" subtitle="What does the client need?" />
         <div className="mt-3">
           <Field label="Requirements description">
-            <TextArea
-              value={data.clientRequirements || ""}
-              onChange={(v) => set("clientRequirements", v)}
-              placeholder="Describe what the client is looking for…"
-              rows={4}
-            />
+            <TextArea value={data.clientRequirements || ""} onChange={(v: string) => set("clientRequirements", v)} placeholder="Describe what the client is looking for…" rows={4} />
           </Field>
         </div>
       </div>
@@ -643,13 +586,7 @@ function StepClient({
 }
 
 /* ─────────────── Step 2 ─────────────── */
-function StepServiceDetails({
-  service, data, set,
-}: {
-  service: ServiceCategory;
-  data: Partial<InquiryData>;
-  set: <K extends keyof InquiryData>(k: K, v: InquiryData[K]) => void;
-}) {
+function StepServiceDetails({ service, data, set }: any) {
   if (service === "Automation Software") return <AutomationFields data={data} set={set} />;
   if (service === "Web Development")     return <WebDevFields data={data} set={set} />;
   if (service === "Logo Design")         return <LogoFields data={data} set={set} />;
@@ -664,15 +601,14 @@ function toDatetimeLocal(iso?: string) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function FeaturesInput({
-  value,
-  onChange,
-  placeholder,
-}: {
-  value: string[] | undefined;
-  onChange: (v: string[]) => void;
-  placeholder?: string;
-}) {
+function toDateLocal(iso?: string) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function FeaturesInput({ value, onChange, placeholder }: any) {
   const [text, setText] = useState(() => (value || []).join(", "));
   const isFocused = useRef(false);
 
@@ -683,21 +619,7 @@ function FeaturesInput({
   }, [value]);
 
   return (
-    <TextInput
-      value={text}
-      onFocus={() => { isFocused.current = true; }}
-      onChange={(v) => {
-        setText(v);
-        onChange(v.split(",").map((s) => s.trim()).filter(Boolean));
-      }}
-      onBlur={() => {
-        isFocused.current = false;
-        const cleaned = text.split(",").map((s) => s.trim()).filter(Boolean).join(", ");
-        setText(cleaned);
-        onChange(text.split(",").map((s) => s.trim()).filter(Boolean));
-      }}
-      placeholder={placeholder}
-    />
+    <TextInput value={text} onFocus={() => { isFocused.current = true; }} onChange={(v: string) => { setText(v); onChange(v.split(",").map((s) => s.trim()).filter(Boolean)); }} onBlur={() => { isFocused.current = false; const cleaned = text.split(",").map((s: string ) => s.trim()).filter(Boolean).join(", "); setText(cleaned); onChange(text.split(",").map((s: string ) => s.trim()).filter(Boolean)); }} placeholder={placeholder} />
   );
 }
 
@@ -708,93 +630,72 @@ function AutomationFields({ data, set }: any) {
         <SectionHeader title="Project overview" subtitle="What's the requirement?" />
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Field label="Requirement type">
-            <Select
-              value={data.requirementType || ""}
-              onChange={(v) => set("requirementType", (v || undefined) as RequirementType)}
-              options={[
-                { value: "", label: "Select…" },
-                { value: "Commodity", label: "Commodity" },
-                { value: "Service", label: "Service" },
-              ]}
-            />
+            <Select value={data.requirementType || ""} onChange={(v: string ) => set("requirementType", (v || undefined) as RequirementType)} options={[{ value: "", label: "Select…" }, { value: "Commodity", label: "Commodity" }, { value: "Service", label: "Service" }]} />
           </Field>
           <Field label="Project title">
-            <TextInput value={data.projectTitle || ""} onChange={(v) => set("projectTitle", v)} placeholder="e.g. Invoice automation bot" />
+            <TextInput value={data.projectTitle || ""} onChange={(v: string) => set("projectTitle", v)} placeholder="e.g. Invoice automation bot" />
           </Field>
         </div>
         <div className="mt-4 space-y-4">
           <Field label="Project goals">
-            <TextArea value={data.projectGoals || ""} onChange={(v) => set("projectGoals", v)} placeholder="What should this automation achieve?" />
+            <TextArea value={data.projectGoals || ""} onChange={(v: string) => set("projectGoals", v)} placeholder="What should this automation achieve?" />
           </Field>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Number Of Users">
-              <TextInput
-                value={data.targetAudience || ""}
-                onChange={(v) => set("targetAudience", v.replace(/[^0-9]/g, ""))}
-                placeholder="Enter number of users"
-              />
+              <TextInput value={data.targetAudience || ""} onChange={(v: string) => set("targetAudience", v.replace(/[^0-9]/g, ""))} placeholder="Enter number of users" />
             </Field>
             <Field label="Existing website">
-              <TextInput value={data.existingWebsite || ""} onChange={(v) => set("existingWebsite", v)} placeholder="https://…" />
+              <TextInput value={data.existingWebsite || ""} onChange={(v: string) => set("existingWebsite", v)} placeholder="https://…" />
             </Field>
           </div>
         </div>
       </div>
-
       {data.requirementType === "Commodity" && (
         <div>
           <SectionHeader title="Commodity details" />
           <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Commodity type">
-              <TextInput value={data.commodityType || ""} onChange={(v) => set("commodityType", v)} />
+              <TextInput value={data.commodityType || ""} onChange={(v: string) => set("commodityType", v)} />
             </Field>
             <Field label="Commodity name">
-              <TextInput value={data.commodityName || ""} onChange={(v) => set("commodityName", v)} />
+              <TextInput value={data.commodityName || ""} onChange={(v: string) => set("commodityName", v)} />
             </Field>
           </div>
           <div className="mt-4 space-y-4">
             <Field label="Features (comma separated)">
-              <FeaturesInput
-                value={data.commodityFeatures}
-                onChange={(v) => set("commodityFeatures", v)}
-                placeholder="Feature A, Feature B, Feature C"
-              />
+              <FeaturesInput value={data.commodityFeatures} onChange={(v: string[]) => set("commodityFeatures", v)} placeholder="Feature A, Feature B, Feature C" />
             </Field>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="Delivery terms">
-                <TextInput value={data.commodityDelivery || ""} onChange={(v) => set("commodityDelivery", v)} />
+                <TextInput value={data.commodityDelivery || ""} onChange={(v: string) => set("commodityDelivery", v)} />
               </Field>
               <Field label="References">
-                <TextInput value={data.commodityRefs || ""} onChange={(v) => set("commodityRefs", v)} />
+                <TextInput value={data.commodityRefs || ""} onChange={(v: string) => set("commodityRefs", v)} />
               </Field>
             </div>
           </div>
         </div>
       )}
-
       {data.requirementType === "Service" && (
         <div>
           <SectionHeader title="Service details" />
           <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Service type">
-              <TextInput value={data.serviceType || ""} onChange={(v) => set("serviceType", v)} />
+              <TextInput value={data.serviceType || ""} onChange={(v: string) => set("serviceType", v)} />
             </Field>
             <Field label="Timeline">
-              <TextInput value={data.timeline || ""} onChange={(v) => set("timeline", v)} placeholder="e.g. 4 weeks" />
+              <TextInput value={data.timeline || ""} onChange={(v: string) => set("timeline", v)} placeholder="e.g. 4 weeks" />
             </Field>
           </div>
           <div className="mt-4 space-y-4">
             <Field label="Project description">
-              <TextArea value={data.projectDescription || ""} onChange={(v) => set("projectDescription", v)} />
+              <TextArea value={data.projectDescription || ""} onChange={(v: string) => set("projectDescription", v)} />
             </Field>
             <Field label="Service features (comma separated)">
-              <FeaturesInput
-                value={data.serviceFeatures}
-                onChange={(v) => set("serviceFeatures", v)}
-              />
+              <FeaturesInput value={data.serviceFeatures} onChange={(v: string[]) => set("serviceFeatures", v)} />
             </Field>
             <Field label="References">
-              <TextInput value={data.serviceRefs || ""} onChange={(v) => set("serviceRefs", v)} />
+              <TextInput value={data.serviceRefs || ""} onChange={(v: string) => set("serviceRefs", v)} />
             </Field>
           </div>
         </div>
@@ -810,22 +711,18 @@ function WebDevFields({ data, set }: any) {
         <SectionHeader title="Project" />
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Field label="Project title">
-            <TextInput value={data.projectTitle || ""} onChange={(v) => set("projectTitle", v)} />
+            <TextInput value={data.projectTitle || ""} onChange={(v: string) => set("projectTitle", v)} />
           </Field>
           <Field label="Existing website">
-            <TextInput value={data.existingWebsite || ""} onChange={(v) => set("existingWebsite", v)} placeholder="https://…" />
+            <TextInput value={data.existingWebsite || ""} onChange={(v: string) => set("existingWebsite", v)} placeholder="https://…" />
           </Field>
         </div>
         <div className="mt-4 space-y-4">
           <Field label="Project goals">
-            <TextArea value={data.projectGoals || ""} onChange={(v) => set("projectGoals", v)} />
+            <TextArea value={data.projectGoals || ""} onChange={(v: string) => set("projectGoals", v)} />
           </Field>
           <Field label="Number Of Users">
-            <TextInput
-              value={data.targetAudience || ""}
-              onChange={(v) => set("targetAudience", v.replace(/[^0-9]/g, ""))}
-              placeholder="Enter number of users"
-            />
+            <TextInput value={data.targetAudience || ""} onChange={(v: string) => set("targetAudience", v.replace(/[^0-9]/g, ""))} placeholder="Enter number of users" />
           </Field>
         </div>
       </div>
@@ -833,24 +730,24 @@ function WebDevFields({ data, set }: any) {
         <SectionHeader title="Website details" />
         <div className="mt-4 space-y-4">
           <Field label="Pages needed">
-            <TextInput value={data.pagesNeeded || ""} onChange={(v) => set("pagesNeeded", v)} placeholder="Home, About, Services, Contact…" />
+            <TextInput value={data.pagesNeeded || ""} onChange={(v: string) => set("pagesNeeded", v)} placeholder="Home, About, Services, Contact…" />
           </Field>
           <Field label="Features needed">
-            <TextInput value={data.featuresNeeded || ""} onChange={(v) => set("featuresNeeded", v)} placeholder="CMS, e-commerce, blog…" />
+            <TextInput value={data.featuresNeeded || ""} onChange={(v: string) => set("featuresNeeded", v)} placeholder="CMS, e-commerce, blog…" />
           </Field>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Website goal">
-              <TextInput value={data.websiteGoal || ""} onChange={(v) => set("websiteGoal", v)} />
+              <TextInput value={data.websiteGoal || ""} onChange={(v: string) => set("websiteGoal", v)} />
             </Field>
             <Field label="Launch date">
-              <DateInput value={data.launchDate || ""} onChange={(v) => set("launchDate", v)} />
+              <DateInput value={data.launchDate || ""} onChange={(v: string) => set("launchDate", v)} />
             </Field>
           </div>
           <Field label="Reference websites">
-            <TextInput value={data.referenceWebsites || ""} onChange={(v) => set("referenceWebsites", v)} />
+            <TextInput value={data.referenceWebsites || ""} onChange={(v: string) => set("referenceWebsites", v)} />
           </Field>
           <Field label="Additional suggestions">
-            <TextArea value={data.additionalSuggestions || ""} onChange={(v) => set("additionalSuggestions", v)} />
+            <TextArea value={data.additionalSuggestions || ""} onChange={(v: string) => set("additionalSuggestions", v)} />
           </Field>
         </div>
       </div>
@@ -864,26 +761,26 @@ function LogoFields({ data, set }: any) {
       <div>
         <SectionHeader title="Brand" />
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Brand name"><TextInput value={data.brandName || ""} onChange={(v) => set("brandName", v)} /></Field>
-          <Field label="Tagline"><TextInput value={data.tagline || ""} onChange={(v) => set("tagline", v)} /></Field>
-          <Field label="Nature of business"><TextInput value={data.natureOfBusiness || ""} onChange={(v) => set("natureOfBusiness", v)} /></Field>
-          <Field label="Logo type"><TextInput value={data.logoType || ""} onChange={(v) => set("logoType", v)} placeholder="Wordmark, icon, combination…" /></Field>
+          <Field label="Brand name"><TextInput value={data.brandName || ""} onChange={(v: string) => set("brandName", v)} /></Field>
+          <Field label="Tagline"><TextInput value={data.tagline || ""} onChange={(v: string) => set("tagline", v)} /></Field>
+          <Field label="Nature of business"><TextInput value={data.natureOfBusiness || ""} onChange={(v: string) => set("natureOfBusiness", v)} /></Field>
+          <Field label="Logo type"><TextInput value={data.logoType || ""} onChange={(v: string) => set("logoType", v)} placeholder="Wordmark, icon, combination…" /></Field>
         </div>
         <div className="mt-4 space-y-4">
-          <Field label="Business description"><TextArea value={data.businessDescription || ""} onChange={(v) => set("businessDescription", v)} /></Field>
-          <Field label="USP"><TextInput value={data.usp || ""} onChange={(v) => set("usp", v)} placeholder="What makes them unique?" /></Field>
+          <Field label="Business description"><TextArea value={data.businessDescription || ""} onChange={(v: string) => set("businessDescription", v)} /></Field>
+          <Field label="USP"><TextInput value={data.usp || ""} onChange={(v: string) => set("usp", v)} placeholder="What makes them unique?" /></Field>
         </div>
       </div>
       <div>
         <SectionHeader title="Design preferences" />
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Color preferences"><TextInput value={data.colorPreferences || ""} onChange={(v) => set("colorPreferences", v)} placeholder="Blue, gold, minimal…" /></Field>
-          <Field label="Liked logos"><TextInput value={data.likedLogos || ""} onChange={(v) => set("likedLogos", v)} /></Field>
+          <Field label="Color preferences"><TextInput value={data.colorPreferences || ""} onChange={(v: string) => set("colorPreferences", v)} placeholder="Blue, gold, minimal…" /></Field>
+          <Field label="Liked logos"><TextInput value={data.likedLogos || ""} onChange={(v: string) => set("likedLogos", v)} /></Field>
         </div>
         <div className="mt-4 space-y-4">
-          <Field label="Competitor branding"><TextInput value={data.competitorBranding || ""} onChange={(v) => set("competitorBranding", v)} /></Field>
-          <Field label="Audience detail"><TextInput value={data.audienceDetail || ""} onChange={(v) => set("audienceDetail", v)} /></Field>
-          <Field label="Logo message"><TextArea value={data.logoMessage || ""} onChange={(v) => set("logoMessage", v)} /></Field>
+          <Field label="Competitor branding"><TextInput value={data.competitorBranding || ""} onChange={(v: string) => set("competitorBranding", v)} /></Field>
+          <Field label="Audience detail"><TextInput value={data.audienceDetail || ""} onChange={(v: string) => set("audienceDetail", v)} /></Field>
+          <Field label="Logo message"><TextArea value={data.logoMessage || ""} onChange={(v: string) => set("logoMessage", v)} /></Field>
         </div>
       </div>
     </div>
@@ -896,51 +793,51 @@ function MarketingFields({ data, set }: any) {
       <div>
         <SectionHeader title="Business" />
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Brand name"><TextInput value={data.brandName || ""} onChange={(v) => set("brandName", v)} /></Field>
-          <Field label="Nature of business"><TextInput value={data.natureOfBusiness || ""} onChange={(v) => set("natureOfBusiness", v)} /></Field>
+          <Field label="Brand name"><TextInput value={data.brandName || ""} onChange={(v: string) => set("brandName", v)} /></Field>
+          <Field label="Nature of business"><TextInput value={data.natureOfBusiness || ""} onChange={(v: string) => set("natureOfBusiness", v)} /></Field>
         </div>
         <div className="mt-4 space-y-4">
-          <Field label="Business activities"><TextArea value={data.businessActivities || ""} onChange={(v) => set("businessActivities", v)} /></Field>
+          <Field label="Business activities"><TextArea value={data.businessActivities || ""} onChange={(v: string) => set("businessActivities", v)} /></Field>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Major clients"><TextInput value={data.majorClients || ""} onChange={(v) => set("majorClients", v)} /></Field>
-            <Field label="Country-wise market"><TextInput value={data.countryWiseMarket || ""} onChange={(v) => set("countryWiseMarket", v)} /></Field>
+            <Field label="Major clients"><TextInput value={data.majorClients || ""} onChange={(v: string) => set("majorClients", v)} /></Field>
+            <Field label="Country-wise market"><TextInput value={data.countryWiseMarket || ""} onChange={(v: string) => set("countryWiseMarket", v)} /></Field>
           </div>
-          <Field label="Target audience (full)"><TextArea value={data.targetAudienceFull || ""} onChange={(v) => set("targetAudienceFull", v)} /></Field>
-          <Field label="Business keywords (up to 50)"><TextArea value={data.businessKeywords50 || ""} onChange={(v) => set("businessKeywords50", v)} /></Field>
+          <Field label="Target audience (full)"><TextArea value={data.targetAudienceFull || ""} onChange={(v: string) => set("targetAudienceFull", v)} /></Field>
+          <Field label="Business keywords (up to 50)"><TextArea value={data.businessKeywords50 || ""} onChange={(v: string) => set("businessKeywords50", v)} /></Field>
         </div>
       </div>
       <div>
         <SectionHeader title="Products" />
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Total products"><NumberInput value={data.totalProducts || ""} onChange={(v) => set("totalProducts", v)} min={0} step={1} placeholder="e.g. 120" /></Field>
-          <Field label="Top-rated products"><NumberInput value={data.topRatedProducts || ""} onChange={(v) => set("topRatedProducts", v)} min={0} step={1} /></Field>
-          <Field label="Top product keywords"><TextInput value={data.topProductKeywords || ""} onChange={(v) => set("topProductKeywords", v)} /></Field>
-          <Field label="Important page / product"><TextInput value={data.importantPageOrProduct || ""} onChange={(v) => set("importantPageOrProduct", v)} /></Field>
+          <Field label="Total products"><NumberInput value={data.totalProducts || ""} onChange={(v: string) => set("totalProducts", v)} min={0} step={1} placeholder="e.g. 120" /></Field>
+          <Field label="Top-rated products"><NumberInput value={data.topRatedProducts || ""} onChange={(v: string) => set("topRatedProducts", v)} min={0} step={1} /></Field>
+          <Field label="Top product keywords"><TextInput value={data.topProductKeywords || ""} onChange={(v: string) => set("topProductKeywords", v)} /></Field>
+          <Field label="Important page / product"><TextInput value={data.importantPageOrProduct || ""} onChange={(v: string) => set("importantPageOrProduct", v)} /></Field>
         </div>
       </div>
       <div>
         <SectionHeader title="Assets & credentials" />
         <div className="mt-4 space-y-4">
-          <Field label="Social media credentials"><TextArea value={data.socialMediaCredentials || ""} onChange={(v) => set("socialMediaCredentials", v)} /></Field>
+          <Field label="Social media credentials"><TextArea value={data.socialMediaCredentials || ""} onChange={(v: string) => set("socialMediaCredentials", v)} /></Field>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Sample banners"><TextInput value={data.sampleBanners || ""} onChange={(v) => set("sampleBanners", v)} /></Field>
-            <Field label="Sample blogs"><TextInput value={data.sampleBlogs || ""} onChange={(v) => set("sampleBlogs", v)} /></Field>
-            <Field label="Sample copywriting"><TextInput value={data.sampleCopywriting || ""} onChange={(v) => set("sampleCopywriting", v)} /></Field>
-            <Field label="GSC details"><TextInput value={data.gscDetails || ""} onChange={(v) => set("gscDetails", v)} /></Field>
+            <Field label="Sample banners"><TextInput value={data.sampleBanners || ""} onChange={(v: string) => set("sampleBanners", v)} /></Field>
+            <Field label="Sample blogs"><TextInput value={data.sampleBlogs || ""} onChange={(v: string) => set("sampleBlogs", v)} /></Field>
+            <Field label="Sample copywriting"><TextInput value={data.sampleCopywriting || ""} onChange={(v: string) => set("sampleCopywriting", v)} /></Field>
+            <Field label="GSC details"><TextInput value={data.gscDetails || ""} onChange={(v: string) => set("gscDetails", v)} /></Field>
           </div>
         </div>
       </div>
       <div>
         <SectionHeader title="SEO & links" />
         <div className="mt-4 space-y-4">
-          <Field label="Dynamic URL recommendations"><TextInput value={data.dynamicUrlRecs || ""} onChange={(v) => set("dynamicUrlRecs", v)} /></Field>
-          <Field label="Existing search submissions"><TextInput value={data.existingSearchSubmissions || ""} onChange={(v) => set("existingSearchSubmissions", v)} /></Field>
+          <Field label="Dynamic URL recommendations"><TextInput value={data.dynamicUrlRecs || ""} onChange={(v: string) => set("dynamicUrlRecs", v)} /></Field>
+          <Field label="Existing search submissions"><TextInput value={data.existingSearchSubmissions || ""} onChange={(v: string) => set("existingSearchSubmissions", v)} /></Field>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Relevant links"><TextInput value={data.relevantLink || ""} onChange={(v) => set("relevantLink", v)} /></Field>
-            <Field label="Community engagements"><TextInput value={data.communityEngagements || ""} onChange={(v) => set("communityEngagements", v)} /></Field>
-            <Field label="SERP positioning"><TextInput value={data.serpPositioning || ""} onChange={(v) => set("serpPositioning", v)} /></Field>
+            <Field label="Relevant links"><TextInput value={data.relevantLink || ""} onChange={(v: string) => set("relevantLink", v)} /></Field>
+            <Field label="Community engagements"><TextInput value={data.communityEngagements || ""} onChange={(v: string) => set("communityEngagements", v)} /></Field>
+            <Field label="SERP positioning"><TextInput value={data.serpPositioning || ""} onChange={(v: string) => set("serpPositioning", v)} /></Field>
           </div>
-          <Field label="Competitor names / URLs"><TextArea value={data.competitorNamesUrls || ""} onChange={(v) => set("competitorNamesUrls", v)} /></Field>
+          <Field label="Competitor names / URLs"><TextArea value={data.competitorNamesUrls || ""} onChange={(v: string) => set("competitorNamesUrls", v)} /></Field>
         </div>
       </div>
     </div>
@@ -948,51 +845,74 @@ function MarketingFields({ data, set }: any) {
 }
 
 /* ─────────────── Step 3 — Attachments ─────────────── */
-function StepAttachments({
-  value, onChange,
-}: { value: LeadAttachment[]; onChange: (v: LeadAttachment[]) => void }) {
+function StepAttachments({ value, onChange }: any) {
   return (
     <div className="space-y-5">
-      <SectionHeader
-        title="Extra content"
-        subtitle="Attach PDFs, Word docs, or spreadsheets related to this lead."
-      />
+      <SectionHeader title="Extra content" subtitle="Attach PDFs, Word docs, or spreadsheets related to this lead." />
       <FileUpload attachments={value} onChange={onChange} />
     </div>
   );
 }
 
 /* ─────────────── Step 4 — Review ─────────────── */
-function StepReview({
-  data, service, consultantName, set, attachments,
-}: {
-  data: Partial<InquiryData>;
-  service?: ServiceCategory;
-  consultantName: string;
-  set: <K extends keyof InquiryData>(k: K, v: InquiryData[K]) => void;
-  attachments: LeadAttachment[];
-}) {
+function StepReview({ data, service, consultantName, set, attachments, schedule, setScheduleField, errors }: any) {
   return (
     <div className="space-y-6">
       <div>
         <SectionHeader title="Contact preferences" subtitle="How should we reach them?" />
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Field label="Preferred contact method">
-            <Select
-              value={data.preferredContactMethod || ""}
-              onChange={(v) => set("preferredContactMethod", v)}
-              options={[{ value: "", label: "Select…" }, ...CONTACT_METHODS.map((m) => ({ value: m, label: m }))]}
-            />
+            <Select value={data.preferredContactMethod || ""} onChange={(v: string ) => set("preferredContactMethod", v)} options={[{ value: "", label: "Select…" }, ...CONTACT_METHODS.map((m) => ({ value: m, label: m }))]} />
           </Field>
           <Field label="Preferred contact time">
-            <TextInput value={data.preferredContactTime || ""} onChange={(v) => set("preferredContactTime", v)} placeholder="e.g. 10am–4pm IST" />
+            <TextInput value={data.preferredContactTime || ""} onChange={(v: string) => set("preferredContactTime", v)} placeholder="e.g. 10am–4pm IST" />
           </Field>
         </div>
         <div className="mt-4">
           <Field label="Additional notes">
-            <TextArea value={data.additionalNotes || ""} onChange={(v) => set("additionalNotes", v)} placeholder="Anything else the team should know?" />
+            <TextArea value={data.additionalNotes || ""} onChange={(v: string) => set("additionalNotes", v)} placeholder="Anything else the team should know?" />
           </Field>
         </div>
+      </div>
+
+      {/* ✅ FIX: Only store the bare YYYY-MM-DD in the date state so the input doesn't break */}
+      <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-5">
+        <SectionHeader title="Schedule next follow-up" subtitle="Optional — set a future date & time to call this lead back." />
+        <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <Field label="Date" error={errors["schedule.date"]}>
+            <input
+              type="date"
+              min={new Date().toISOString().slice(0, 10)}
+              value={schedule.date ? schedule.date.split("T")[0] : ""}
+              onChange={(e) => setScheduleField("date", e.target.value)}
+              className={`${inputBase} border-stone-300 hover:border-stone-400`}
+            />
+          </Field>
+          <Field label="Time (24h)" error={errors["schedule.time"]}>
+            <input
+              type="time"
+              value={schedule.time || ""}
+              onChange={(e) => setScheduleField("time", e.target.value)}
+              className={`${inputBase} border-stone-300 hover:border-stone-400`}
+            />
+          </Field>
+          <Field label="Note (optional)">
+            <TextInput value={schedule.note || ""} onChange={(v: string) => setScheduleField("note", v)} placeholder="e.g. Discuss pricing" />
+          </Field>
+        </div>
+        {(schedule.date || schedule.time) && (
+          <button
+            type="button"
+            onClick={() => {
+              setScheduleField("date", "");
+              setScheduleField("time", "");
+              setScheduleField("note", "");
+            }}
+            className="mt-3 text-xs font-semibold text-rose-600 hover:text-rose-700"
+          >
+            Clear schedule
+          </button>
+        )}
       </div>
 
       <div className="rounded-xl border border-stone-200 bg-stone-50/60 p-5">
@@ -1007,37 +927,35 @@ function StepReview({
           <Summary label="Country" value={data.country || "—"} />
           <Summary label="Location" value={data.location || "—"} />
           <Summary label="Company" value={data.companyName || "—"} />
-          {/* ✅ NEW — show Industry in the review step */}
           <Summary label="Industry" value={(data as any).industry || "—"} />
           <Summary label="Job Title" value={data.jobTitle || "—"} />
           <Summary label="Designation" value={data.designation || "—"} />
           <Summary label="Website" value={data.companyWebsite || "—"} />
-
-          {/* ✅ Social links list */}
+          <Summary label="Lead source" value={data.sourceName || "—"} />
+          <Summary label="Source link" value={data.sourceLink || "—"} />
+          <Summary
+            label="Next follow-up"
+            value={
+              schedule.date && schedule.time
+                ? `${new Date(schedule.date).toLocaleDateString()} · ${schedule.time}` + (schedule.note ? ` · ${schedule.note}` : "")
+                : "—"
+            }
+          />
           <div className="flex flex-col">
             <dt className="text-[11px] font-semibold text-stone-500 uppercase tracking-wider">Social Links</dt>
             <dd className="mt-0.5 text-stone-800">
               {data.socialLinks && data.socialLinks.length > 0 ? (
                 <ul className="space-y-0.5">
-                  {data.socialLinks.map((l, i) => (
-                    <li key={i} className="text-sm">
-                      <span className="font-medium">{l.name || "—"}:</span>{" "}
-                      <span className="break-all">{l.url || "—"}</span>
-                    </li>
+                  {data.socialLinks.map((l: any, i: number) => (
+                    <li key={i} className="text-sm"><span className="font-medium">{l.name || "—"}:</span> <span className="break-all">{l.url || "—"}</span></li>
                   ))}
                 </ul>
-              ) : (
-                "—"
-              )}
+              ) : ("—")}
             </dd>
           </div>
-
           <Summary label="Requirements" value={data.clientRequirements || "—"} />
           <Summary label="Attachments" value={`${attachments.length} file(s)`} />
-          <Summary
-            label="Lead Created"
-            value={data.leadCreatedAt ? new Date(data.leadCreatedAt).toLocaleString() : "—"}
-          />
+          <Summary label="Lead Created" value={data.leadCreatedAt ? new Date(data.leadCreatedAt).toLocaleString() : "—"} />
         </dl>
       </div>
     </div>
@@ -1045,7 +963,7 @@ function StepReview({
 }
 
 /* ─────────────── UI primitives ─────────────── */
-function SectionHeader({ title, subtitle }: { title: string; subtitle?: string }) {
+function SectionHeader({ title, subtitle }: any) {
   return (
     <div>
       <h3 className="text-sm font-semibold text-stone-900">{title}</h3>
@@ -1054,7 +972,7 @@ function SectionHeader({ title, subtitle }: { title: string; subtitle?: string }
   );
 }
 
-function Field({ label, required, error, children }: { label: string; required?: boolean; error?: string; children: React.ReactNode }) {
+function Field({ label, required, error, children }: any) {
   return (
     <div>
       <label className="block text-[11px] font-semibold text-stone-700 mb-1.5">
@@ -1069,15 +987,7 @@ function Field({ label, required, error, children }: { label: string; required?:
 
 const inputBase = "w-full px-3.5 py-2.5 text-sm text-stone-900 bg-white rounded-lg border transition-colors placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500";
 
-function TextInput({ value, onChange, onBlur, onFocus, placeholder, type = "text", autoFocus }: {
-  value: string;
-  onChange: (v: string) => void;
-  onBlur?: () => void;
-  onFocus?: () => void;
-  placeholder?: string;
-  type?: string;
-  autoFocus?: boolean;
-}) {
+function TextInput({ value, onChange, onBlur, onFocus, placeholder, type = "text", autoFocus }: any) {
   return (
     <input
       type={type}
@@ -1092,9 +1002,7 @@ function TextInput({ value, onChange, onBlur, onFocus, placeholder, type = "text
   );
 }
 
-function TextArea({ value, onChange, placeholder, rows = 3 }: {
-  value: string; onChange: (v: string) => void; placeholder?: string; rows?: number;
-}) {
+function TextArea({ value, onChange, placeholder, rows = 3 }: any) {
   return (
     <textarea
       value={value}
@@ -1106,9 +1014,7 @@ function TextArea({ value, onChange, placeholder, rows = 3 }: {
   );
 }
 
-function NumberInput({ value, onChange, min, max, step = 1, placeholder }: {
-  value: string; onChange: (v: string) => void; min?: number; max?: number; step?: number; placeholder?: string;
-}) {
+function NumberInput({ value, onChange, min, max, step = 1, placeholder }: any) {
   const sanitize = (raw: string) => {
     let s = raw.replace(/[^\d.-]/g, "");
     if ((min ?? 0) >= 0) s = s.replace(/-/g, "");
@@ -1129,9 +1035,7 @@ function NumberInput({ value, onChange, min, max, step = 1, placeholder }: {
   );
 }
 
-function DateInput({ value, onChange, min, max }: {
-  value: string; onChange: (v: string) => void; min?: string; max?: string;
-}) {
+function DateInput({ value, onChange, min, max }: any) {
   return (
     <input
       type="date"
@@ -1144,14 +1048,12 @@ function DateInput({ value, onChange, min, max }: {
   );
 }
 
-function Select({ value, onChange, options, placeholder = "Select…" }: {
-  value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; placeholder?: string;
-}) {
+function Select({ value, onChange, options, placeholder = "Select…" }: any) {
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState<number>(-1);
   const wrapRef = useRef<HTMLDivElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
-  const selected = options.find((o) => o.value === value);
+  const selected = options.find((o: any) => o.value === value);
 
   useEffect(() => {
     if (!open) return;
@@ -1164,7 +1066,7 @@ function Select({ value, onChange, options, placeholder = "Select…" }: {
 
   useEffect(() => {
     if (open) {
-      const idx = options.findIndex((o) => o.value === value);
+      const idx = options.findIndex((o: any) => o.value === value);
       setHighlight(idx >= 0 ? idx : 0);
     }
   }, [open, options, value]);
@@ -1189,9 +1091,7 @@ function Select({ value, onChange, options, placeholder = "Select…" }: {
             setOpen(true);
           }
         }}
-        className={`w-full px-3.5 py-2.5 text-sm text-left rounded-lg border bg-white transition-colors flex items-center justify-between gap-2 ${
-          open ? "border-indigo-500 ring-2 ring-indigo-500/30" : "border-stone-300 hover:border-stone-400"
-        }`}
+        className={`w-full px-3.5 py-2.5 text-sm text-left rounded-lg border bg-white transition-colors flex items-center justify-between gap-2 ${open ? "border-indigo-500 ring-2 ring-indigo-500/30" : "border-stone-300 hover:border-stone-400"}`}
       >
         <span className={selected ? "text-stone-900" : "text-stone-400"}>{selected?.label || placeholder}</span>
         <svg className={`w-4 h-4 text-stone-400 transition-transform duration-200 ${open ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24">
@@ -1210,7 +1110,7 @@ function Select({ value, onChange, options, placeholder = "Select…" }: {
           }}
           tabIndex={-1}
         >
-          {options.map((o, i) => {
+          {options.map((o: any, i: number) => {
             const isActive = i === highlight;
             const isSelected = o.value === value;
             return (
@@ -1221,16 +1121,10 @@ function Select({ value, onChange, options, placeholder = "Select…" }: {
                 aria-selected={isSelected}
                 onMouseEnter={() => setHighlight(i)}
                 onClick={() => commit(i)}
-                className={`w-full text-left px-3.5 py-2.5 text-sm flex items-center justify-between gap-2 transition-colors ${
-                  isActive ? "bg-indigo-50 text-indigo-900" : "text-stone-700"
-                }`}
+                className={`w-full text-left px-3.5 py-2.5 text-sm flex items-center justify-between gap-2 transition-colors ${isActive ? "bg-indigo-50 text-indigo-900" : "text-stone-700"}`}
               >
                 <span>{o.label}</span>
-                {isSelected && (
-                  <svg className="w-4 h-4 text-indigo-600 shrink-0" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                )}
+                {isSelected && <svg className="w-4 h-4 text-indigo-600 shrink-0" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>}
               </button>
             );
           })}
@@ -1240,17 +1134,7 @@ function Select({ value, onChange, options, placeholder = "Select…" }: {
   );
 }
 
-function SearchableSelect({
-  value,
-  onChange,
-  options,
-  placeholder = "Search…",
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  options: string[];
-  placeholder?: string;
-}) {
+function SearchableSelect({ value, onChange, options, placeholder = "Search…" }: any) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
@@ -1260,7 +1144,7 @@ function SearchableSelect({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return options;
-    return options.filter((o) => o.toLowerCase().includes(q));
+    return options.filter((o: string) => o.toLowerCase().includes(q));
   }, [options, query]);
 
   useEffect(() => {
@@ -1291,16 +1175,14 @@ function SearchableSelect({
       <input
         ref={inputRef}
         value={open ? query : value}
-        onChange={(e) => {
-          const val = e.target.value;
-          if (!open) setOpen(true);
-          setQuery(val);
-          // ✅ UPDATE PARENT IMMEDIATELY AS THEY TYPE
-          onChange(val);
-        }}
+    onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+  const val = e.target.value;
+  if (!open) setOpen(true);
+  setQuery(val);
+  onChange(val);
+}}
         onFocus={() => {
           setOpen(true);
-          // Seed query with current value so the filter starts from what's selected
           setQuery(value ? "" : "");
         }}
         onKeyDown={(e) => {
@@ -1313,7 +1195,6 @@ function SearchableSelect({
             setHighlight((h) => Math.max(h - 1, 0));
           } else if (e.key === "Enter") {
             e.preventDefault();
-            // If a filtered option is highlighted, pick it; else allow free-text
             if (open && filtered[highlight]) commit(filtered[highlight]);
             else if (query.trim()) commit(query.trim());
           } else if (e.key === "Escape") {
@@ -1326,19 +1207,9 @@ function SearchableSelect({
           setQuery("");
         }}
         placeholder={placeholder}
-        className={`${inputBase} border-stone-300 hover:border-stone-400 ${
-          open ? "border-indigo-500 ring-2 ring-indigo-500/30" : ""
-        }`}
+        className={`${inputBase} border-stone-300 hover:border-stone-400 ${open ? "border-indigo-500 ring-2 ring-indigo-500/30" : ""}`}
       />
-      <svg
-        className={`absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400 pointer-events-none transition-transform duration-200 ${
-          open ? "rotate-180" : ""
-        }`}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.2"
-        viewBox="0 0 24 24"
-      >
+      <svg className={`absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400 pointer-events-none transition-transform duration-200 ${open ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
       </svg>
       {open && (
@@ -1346,7 +1217,7 @@ function SearchableSelect({
           {filtered.length === 0 ? (
             <p className="px-3.5 py-3 text-sm text-stone-400">No matches</p>
           ) : (
-            filtered.map((opt, i) => {
+            filtered.map((opt: string, i: number) => {
               const isActive = i === highlight;
               const isSelected = opt === value;
               return (
@@ -1355,22 +1226,10 @@ function SearchableSelect({
                   type="button"
                   onMouseEnter={() => setHighlight(i)}
                   onClick={() => commit(opt)}
-                  className={`w-full text-left px-3.5 py-2.5 text-sm flex items-center justify-between gap-2 transition-colors ${
-                    isActive ? "bg-indigo-50 text-indigo-900" : "text-stone-700"
-                  }`}
+                  className={`w-full text-left px-3.5 py-2.5 text-sm flex items-center justify-between gap-2 transition-colors ${isActive ? "bg-indigo-50 text-indigo-900" : "text-stone-700"}`}
                 >
                   <span>{opt}</span>
-                  {isSelected && (
-                    <svg
-                      className="w-4 h-4 text-indigo-600 shrink-0"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="3"
-                      viewBox="0 0 24 24"
-                    >
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                    </svg>
-                  )}
+                  {isSelected && <svg className="w-4 h-4 text-indigo-600 shrink-0" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>}
                 </button>
               );
             })
@@ -1381,18 +1240,11 @@ function SearchableSelect({
   );
 }
 
-/* ✅ NEW: Social Links — dropdown for platform + custom option */
-function SocialLinksInput({
-  value,
-  onChange,
-}: {
-  value: SocialLink[] | undefined;
-  onChange: (v: SocialLink[]) => void;
-}) {
+function SocialLinksInput({ value, onChange }: any) {
   const links = value || [];
 
-  const updateLink = (idx: number, patch: Partial<SocialLink>) => {
-    const next = links.map((l, i) => (i === idx ? { ...l, ...patch } : l));
+  const updateLink = (idx: number, patch: any) => {
+    const next = links.map((l: any, i: number) => (i === idx ? { ...l, ...patch } : l));
     onChange(next);
   };
 
@@ -1401,7 +1253,7 @@ function SocialLinksInput({
   };
 
   const removeLink = (idx: number) => {
-    onChange(links.filter((_, i) => i !== idx));
+    onChange(links.filter((_: any, i: number) => i !== idx));
   };
 
   return (
@@ -1409,14 +1261,12 @@ function SocialLinksInput({
       {links.length === 0 && (
         <p className="text-xs text-stone-400 italic">No social links added yet.</p>
       )}
-
-      {links.map((link, idx) => (
+      {links.map((link: any, idx: number) => (
         <div key={idx} className="flex items-start gap-2">
-          {/* Platform dropdown */}
           <div className="w-40 shrink-0">
             <Select
               value={link.name}
-              onChange={(v) => {
+              onChange={(v: string) => {
                 if (v === "Other") {
                   updateLink(idx, { name: "" });
                 } else {
@@ -1428,7 +1278,6 @@ function SocialLinksInput({
                 ...SOCIAL_PLATFORMS.map((p) => ({ value: p, label: p })),
               ]}
             />
-            {/* Custom name input when "Other" or empty chosen */}
             {(link.name === "" || link.name === "Other") && (
               <input
                 value={link.name === "Other" ? "" : link.name}
@@ -1438,16 +1287,12 @@ function SocialLinksInput({
               />
             )}
           </div>
-
-          {/* URL input */}
           <input
             value={link.url}
             onChange={(e) => updateLink(idx, { url: e.target.value })}
             placeholder="https://…"
             className={`${inputBase} border-stone-300 hover:border-stone-400 flex-1`}
           />
-
-          {/* Remove */}
           <button
             type="button"
             onClick={() => removeLink(idx)}
@@ -1460,22 +1305,19 @@ function SocialLinksInput({
           </button>
         </div>
       ))}
-
       <button
         type="button"
         onClick={addLink}
         className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-700 px-2 py-1.5 rounded-lg hover:bg-indigo-50 transition-colors"
       >
-        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-        </svg>
+        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
         Add social link
       </button>
     </div>
   );
 }
 
-function Summary({ label, value, highlight }: { label: string; value: string; highlight?: boolean }) {
+function Summary({ label, value, highlight }: any) {
   return (
     <div className="flex flex-col">
       <dt className="text-[11px] font-semibold text-stone-500 uppercase tracking-wider">{label}</dt>

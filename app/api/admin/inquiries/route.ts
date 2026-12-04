@@ -4,7 +4,12 @@ import { connectDB } from "@/lib/mongodb";
 import Inquiry from "@/lib/Inquiry";
 import User from "@/lib/User";
 import { verifySession } from "@/lib/auth";
-import { notifyStakeholders } from "@/lib/notify";
+import {
+  notifyAssigned,
+  notifyLeadCreated,
+  notifyStakeholders,
+  notifyStatusChanged,
+} from "@/lib/notify";
 
 import {
   sendMail,
@@ -23,15 +28,101 @@ async function getSession() {
   return verifySession(token);
 }
 
+/**
+ * Validate + normalize a scheduledFollowUp payload.
+ *
+ * ✅ FIX: We no longer recompute the wall-clock on the server with setHours().
+ * That approach was timezone-broken: `new Date("2025-01-15")` parses as UTC
+ * midnight, and setHours() then applies the *server's* local hours on top,
+ * producing an instant that is shifted by (server TZ - user TZ). That made
+ * valid "2 hours from now" slots look like they were in the past.
+ *
+ * Instead we now expect the client to send an ABSOLUTE instant in
+ * `raw.date` (ISO string), built from the user's local Y/M/D/H/M:
+ *
+ *     const when = new Date(y, mo - 1, d, h, mi, 0, 0); // user's local TZ
+ *     scheduledFollowUp.date = when.toISOString();
+ *
+ * We still accept `raw.time` ("HH:mm") as a display hint but never use it
+ * to compute the stored Date. A tiny clock-skew grace window is applied so
+ * "now + 1 min" is never rejected because of browser/server drift.
+ */
+const CLOCK_SKEW_MS = 30_000;
+
+function normalizeScheduledFollowUp(
+  raw: any,
+  createdBy: string
+): {
+  date: Date;
+  time: string;
+  note: string;
+  createdBy: string;
+  createdAt: Date;
+  status: "pending" | "completed";
+} | null {
+  if (raw === null || raw === undefined) return null;
+
+  // 1. Validate the absolute instant sent by the client
+  const when = raw.date ? new Date(raw.date) : null;
+  if (!when || isNaN(when.getTime())) {
+    throw "scheduledFollowUp.date is invalid (expected an ISO timestamp)";
+  }
+
+  // 2. Validate the display hint (optional, but if present must be HH:mm)
+  const time = String(raw.time || "").trim();
+  if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+    throw "scheduledFollowUp.time must be HH:mm (24-hour)";
+  }
+
+  // 3. Reject past instants — but allow a small skew window so
+  //    "now + 1 min" is always accepted. No setHours() here.
+  if (when.getTime() < Date.now() - CLOCK_SKEW_MS) {
+    throw "scheduledFollowUp cannot be in the past. Please pick a future time today or another day.";
+  }
+
+  const note = String(raw.note || "").trim().slice(0, 500);
+
+  const status = raw.status || "pending";
+  if (!["pending", "completed"].includes(status)) {
+    throw "scheduledFollowUp.status must be either 'pending' or 'completed'";
+  }
+
+  return {
+    date: when, // absolute UTC instant — correct in every timezone
+    time,       // display hint only
+    note,
+    createdBy,
+    createdAt: new Date(),
+    status,
+  };
+}
+
+function normalizeSourceName(raw: any): string {
+  const v = String(raw || "").trim().slice(0, 120);
+  if (!v) throw "sourceName is required";
+  return v;
+}
+
+/** Validate + normalize sourceLink (optional) */
+function normalizeSourceLink(raw: any): string {
+  if (raw === null || raw === undefined) return "";
+  const link = String(raw).trim();
+  if (!link) return "";
+  try {
+    new URL(link);
+  } catch {
+    throw "sourceLink must be a valid URL";
+  }
+  return link;
+}
+
 // ─────────────────────────────────────────────────────────────
 // GET — list leads (admin) / list assigned-or-created leads (developer)
 //       Supports ?focus=<id> to return a single lead (fast poll)
 //       Supports ?industries=<q> for industry autocomplete
 //       Supports ?industry=<name> to filter leads by industry
+//       Leads with status "Select" are excluded from the list.
 // ─────────────────────────────────────────────────────────────
-
-
-
 export async function GET(req: Request) {
   try {
     const session = await getSession();
@@ -43,7 +134,7 @@ export async function GET(req: Request) {
 
     const url = new URL(req.url);
 
-    // ✅ NEW — industry autocomplete: GET /api/admin/inquiries?industries=pow
+    // ✅ industry autocomplete
     if (url.searchParams.has("industries")) {
       const q = url.searchParams.get("industries") || "";
       const suggestions = await getIndustrySuggestions(q, 15);
@@ -73,7 +164,7 @@ export async function GET(req: Request) {
       return NextResponse.json({ success: true, inquiries: [one] });
     }
 
-    // ✅ already correct: created OR assigned
+    // ✅ Base visibility query (role-based)
     const baseQuery =
       session.role === "admin"
         ? {}
@@ -84,12 +175,20 @@ export async function GET(req: Request) {
             ],
           };
 
-    // ✅ NEW — optional industry filter
+    // ✅ Exclude leads whose status is "Select"
+    const notSelectQuery = { status: { $ne: "Select" } };
+
     const industry = url.searchParams.get("industry")?.trim();
+
+    // ✅ Combine: visibility + status exclusion + optional industry filter
     const query =
       industry && industry !== "all"
-        ? { ...baseQuery, $and: [{ industry: industry }] }
-        : baseQuery;
+        ? {
+            $and: [baseQuery, notSelectQuery, { industry: industry }],
+          }
+        : {
+            $and: [baseQuery, notSelectQuery],
+          };
 
     const inquiries = await Inquiry.find(query)
       .sort({ createdAt: -1 })
@@ -129,7 +228,43 @@ export async function POST(req: Request) {
       );
     }
 
-    // ✅ NEW — industry accuracy guard (warn on similar existing names)
+    // ✅ NEW — sourceName is mandatory for user-created leads
+    let sourceName: string;
+    try {
+      sourceName = normalizeSourceName(body.sourceName);
+    } catch (msg: any) {
+      return NextResponse.json(
+        { success: false, error: msg },
+        { status: 400 }
+      );
+    }
+
+    // ✅ NEW — sourceLink is optional
+    let sourceLink: string;
+    try {
+      sourceLink = normalizeSourceLink(body.sourceLink);
+    } catch (msg: any) {
+      return NextResponse.json(
+        { success: false, error: msg },
+        { status: 400 }
+      );
+    }
+
+    // ✅ FIX — optional scheduled follow-up (must be future, TZ-safe)
+    let scheduledFollowUp = null;
+    try {
+      scheduledFollowUp = normalizeScheduledFollowUp(
+        body.scheduledFollowUp,
+        session.name
+      );
+    } catch (msg: any) {
+      return NextResponse.json(
+        { success: false, error: msg },
+        { status: 400 }
+      );
+    }
+
+    // ✅ NEW — industry accuracy guard
     if (body.industry && !body.forceIndustry) {
       const { similar } = await findIndustryConflict(body.industry, {
         allowExact: true,
@@ -149,7 +284,7 @@ export async function POST(req: Request) {
       }
     }
 
-    // ── Normalize the user-supplied "Lead Created" timestamp ────────────────
+    // ── Normalize the user-supplied "Lead Created" timestamp
     let leadCreatedAt: Date;
     if (body.leadCreatedAt) {
       const parsed = new Date(body.leadCreatedAt);
@@ -168,13 +303,23 @@ export async function POST(req: Request) {
       consultantId: session.userId,
       createdBy: session.name,
       createdById: session.userId,
-      status: "Pending",
+
+      // ✅ NEW — new default status
+      status: "Select",
+
       notes: "",
       messages: [],
       attachments: Array.isArray(body.attachments) ? body.attachments : [],
       leadCreatedAt,
 
-      // ✅ NEW — canonical industry (trimmed)
+      // ✅ NEW — source fields
+      sourceName,
+      sourceLink,
+
+      // ✅ FIX — scheduled follow-up (absolute instant)
+      scheduledFollowUp,
+
+      // ✅ canonical industry (trimmed)
       industry: (body.industry || "").trim(),
 
       auditLogs: [
@@ -182,7 +327,13 @@ export async function POST(req: Request) {
           action: "Created",
           details:
             `Lead created by ${session.name} (${session.role})` +
+            ` · source "${sourceName}"` +
+            (sourceLink ? ` (${sourceLink})` : "") +
             (body.industry ? ` · industry "${body.industry.trim()}"` : "") +
+            (scheduledFollowUp
+              ? ` · follow-up scheduled ${scheduledFollowUp.date.toLocaleString()}` +
+                (scheduledFollowUp.time ? ` at ${scheduledFollowUp.time}` : "")
+              : "") +
             (isBackdated
               ? ` · backdated to ${leadCreatedAt.toLocaleString()}`
               : ""),
@@ -201,17 +352,20 @@ export async function POST(req: Request) {
           : []),
       ],
 
-      // ✅ FIX: do NOT force-assign to creator.
-      // Creator visibility is handled by createdById in GET/SSE.
       assignedTo: body.assignedTo || "",
     };
+
     delete (payload as any).newMessage;
     delete (payload as any).markRead;
     delete (payload as any).forceIndustry;
 
     const lead = await Inquiry.create(payload);
 
-    // ✅ NEW — keep the GlobalIndustry registry in sync (upsert + increment usage)
+    after(() =>
+      notifyLeadCreated(lead, session.userId, session.name)
+    );
+
+    // ✅ Keep GlobalIndustry registry in sync
     try {
       const GlobalIndustry = (await import("@/lib/GlobalIndustry")).default;
       const { normalizeIndustry } = await import("@/lib/industry");
@@ -285,8 +439,7 @@ export async function PATCH(req: Request) {
       );
 
     // ─────────────────────────────────────────────────────────
-    // ✅ BULK ASSIGN INDUSTRY
-    // id === "__bulk_industry__", updates = { ids[], industry, force? }
+    // ✅ BULK ASSIGN INDUSTRY (unchanged)
     // ─────────────────────────────────────────────────────────
     if (id === "__bulk_industry__") {
       const { ids, industry, force } = updates as {
@@ -302,7 +455,6 @@ export async function PATCH(req: Request) {
         );
       }
 
-      // accuracy guard: warn on similar existing industries unless force=true
       if (!force) {
         const { similar } = await findIndustryConflict(industry.trim(), {
           allowExact: true,
@@ -322,7 +474,6 @@ export async function PATCH(req: Request) {
         }
       }
 
-      // permission: non-admin can only touch leads they created or are assigned to
       const leads = await Inquiry.find({ _id: { $in: ids } }).select(
         "_id createdById assignedTo"
       );
@@ -359,7 +510,6 @@ export async function PATCH(req: Request) {
         }
       );
 
-      // ✅ NEW — keep the GlobalIndustry registry in sync
       try {
         const GlobalIndustry = (await import("@/lib/GlobalIndustry")).default;
         const { normalizeIndustry } = await import("@/lib/industry");
@@ -380,7 +530,6 @@ export async function PATCH(req: Request) {
         console.error("GlobalIndustry sync (bulk) failed:", e);
       }
 
-      // broadcast each updated lead + return
       for (const leadId of allowedIds) {
         const doc = await Inquiry.findById(leadId).lean();
         if (doc) {
@@ -407,7 +556,10 @@ export async function PATCH(req: Request) {
         { status: 404 }
       );
 
-    // ── PERMISSIONS ──────────────────────────────────────────────────────────
+    const previousStatus = inquiry.status;
+    const previousAssignee = inquiry.assignedTo;
+
+    // ── PERMISSIONS ────────────────────────────────────────────
     if (session.role !== "admin") {
       const isEditingFormData = Object.keys(updates).some(
         (key) =>
@@ -435,7 +587,46 @@ export async function PATCH(req: Request) {
       }
     }
 
-    // ✅ NEW — industry accuracy guard (warn on similar existing names)
+    // ✅ NEW — validate sourceName if provided
+    if (updates.sourceName !== undefined) {
+      try {
+        updates.sourceName = normalizeSourceName(updates.sourceName);
+      } catch (msg: any) {
+        return NextResponse.json(
+          { success: false, error: msg },
+          { status: 400 }
+        );
+      }
+    }
+
+    // ✅ NEW — validate sourceLink if provided
+    if (updates.sourceLink !== undefined) {
+      try {
+        updates.sourceLink = normalizeSourceLink(updates.sourceLink);
+      } catch (msg: any) {
+        return NextResponse.json(
+          { success: false, error: msg },
+          { status: 400 }
+        );
+      }
+    }
+
+    // ✅ FIX — validate & normalize scheduledFollowUp (TZ-safe, absolute instant)
+    if (updates.scheduledFollowUp !== undefined) {
+      try {
+        updates.scheduledFollowUp = normalizeScheduledFollowUp(
+          updates.scheduledFollowUp,
+          session.name
+        );
+      } catch (msg: any) {
+        return NextResponse.json(
+          { success: false, error: msg },
+          { status: 400 }
+        );
+      }
+    }
+
+    // ✅ NEW — industry accuracy guard
     if (updates.industry !== undefined && !updates.forceIndustry) {
       const { similar } = await findIndustryConflict(
         (updates.industry || "").trim(),
@@ -455,18 +646,17 @@ export async function PATCH(req: Request) {
         );
       }
     }
-    // strip the force flag so it never hits Mongo
     if (updates.forceIndustry !== undefined) {
       delete updates.forceIndustry;
     }
 
-    // ── Extract custom payloads BEFORE diffing / $set ──────────────────────
+    // ── Extract custom payloads BEFORE diffing / $set
     const newMessage: string | undefined = updates.newMessage;
     const markRead: boolean = !!updates.markRead;
     delete updates.newMessage;
     delete updates.markRead;
 
-    // ── Delete immutable/system fields to prevent MongoDB conflicts ────────
+    // ── Delete immutable/system fields
     delete updates._id;
     delete updates.auditLogs;
     delete updates.messages;
@@ -474,7 +664,7 @@ export async function PATCH(req: Request) {
     delete updates.updatedAt;
     delete updates.__v;
 
-    // ── Normalize leadCreatedAt so Mongo stores a real Date ────────────────
+    // ── Normalize leadCreatedAt
     if (updates.leadCreatedAt !== undefined) {
       const parsed = updates.leadCreatedAt
         ? new Date(updates.leadCreatedAt)
@@ -483,17 +673,17 @@ export async function PATCH(req: Request) {
         parsed && !isNaN(parsed.getTime()) ? parsed : new Date();
     }
 
-    // ── Build human-readable field diffs ───────────────────────────────────
+    // ── Build human-readable field diffs
     const fieldDiffs = buildFieldDiffs(inquiry.toObject(), updates);
 
-    // ── Notes handled separately (full text, not truncated) ────────────────
+    // ── Notes handled separately
     const notesChanged =
       updates.notes !== undefined &&
       (updates.notes || "").trim() !== (inquiry.notes || "").trim();
     const nextNotes = updates.notes;
-    delete updates.notes; // don't let generic diff handle it
+    delete updates.notes;
 
-    // ── Attachments: only log if files actually changed ────────────────────
+    // ── Attachments
     let attachmentMsg: string | null = null;
     const attachmentRemovals: string[] = [];
 
@@ -507,10 +697,8 @@ export async function PATCH(req: Request) {
       );
 
       if (attachmentMsg === null) {
-        // ✅ No real change → drop attachments from $set entirely
         delete updates.attachments;
       } else {
-        // ✅ Real change → compute which files to purge from Cloudinary
         const newIds = new Set(
           updates.attachments
             .map((a: any) => a?.publicId)
@@ -524,15 +712,14 @@ export async function PATCH(req: Request) {
       }
     }
 
-    // ── Build update query ─────────────────────────────────────────────────
+    // ── Build update query
     const updateQuery: any = { $set: { ...updates } };
 
-    // Re-apply notes to $set (we deleted it above)
     if (notesChanged) {
       updateQuery.$set.notes = nextNotes;
     }
 
-    // ── Append new chat message ────────────────────────────────────────────
+    // ── Append new chat message
     let sentChatText: string | null = null;
     if (newMessage && newMessage.trim().length > 0) {
       const text = newMessage.trim().slice(0, 4000);
@@ -547,7 +734,7 @@ export async function PATCH(req: Request) {
       };
     }
 
-    // ── Append audit log entries ───────────────────────────────────────────
+    // ── Append audit log entries
     const auditEntries: any[] = [];
 
     if (fieldDiffs.length > 0) {
@@ -577,12 +764,33 @@ export async function PATCH(req: Request) {
       });
     }
 
+    // ✅ FIX — audit when a schedule is (re)set (format from the instant)
+    if (
+      updates.scheduledFollowUp !== undefined &&
+      updates.scheduledFollowUp !== null
+    ) {
+      const s = updates.scheduledFollowUp as {
+        date: Date;
+        time?: string;
+        note?: string;
+      };
+      auditEntries.push({
+        action: "Schedule",
+        details:
+          `Follow-up scheduled for ${s.date.toLocaleString()}` +
+          (s.time ? ` at ${s.time}` : "") +
+          (s.note ? ` · "${s.note}"` : ""),
+        performedBy: session.name,
+        timestamp: new Date(),
+      });
+    }
+
     if (auditEntries.length > 0) {
       updateQuery.$push = updateQuery.$push || {};
       updateQuery.$push.auditLogs = { $each: auditEntries };
     }
 
-    // ── Cloudinary cleanup for removed files ───────────────────────────────
+    // ── Cloudinary cleanup
     if (attachmentRemovals.length > 0) {
       cloudinary.v2.config({
         cloud_name: process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME,
@@ -596,7 +804,7 @@ export async function PATCH(req: Request) {
       ).catch((e) => console.error("Cloudinary cleanup failed:", e));
     }
 
-    // ── Read receipts: mark every message not sent by me as read ───────────
+    // ── Read receipts
     if (markRead) {
       inquiry.messages.forEach((msg: any, idx: number) => {
         if (msg.sender !== session.name && !msg.readBy?.includes(session.name)) {
@@ -608,7 +816,6 @@ export async function PATCH(req: Request) {
       });
     }
 
-    // ── Capture old industry BEFORE the update, for registry diff ──────────
     const oldIndustry = (inquiry as any).industry as string | undefined;
 
     const updated = await Inquiry.findByIdAndUpdate(id, updateQuery, {
@@ -621,7 +828,32 @@ export async function PATCH(req: Request) {
         { status: 500 }
       );
 
-    // ── Notify stakeholders on new chat message (after response) ───────────
+    const updatedStatus = updated.status;
+    if (updatedStatus && updatedStatus !== previousStatus) {
+      after(() =>
+        notifyStatusChanged(
+          updated,
+          updatedStatus,
+          session.userId,
+          session.name,
+          session.role
+        )
+      );
+    }
+
+    const updatedAssignee = updated.assignedTo;
+    if (updatedAssignee && updatedAssignee !== previousAssignee) {
+      after(() =>
+        notifyAssigned(
+          updated,
+          updatedAssignee,
+          previousAssignee || undefined,
+          session.userId,
+          session.name
+        )
+      );
+    }
+
     if (sentChatText) {
       const leadDoc = updated as any;
       const chatText = sentChatText;
@@ -635,14 +867,13 @@ export async function PATCH(req: Request) {
       );
     }
 
-    // ✅ NEW — keep the GlobalIndustry registry in sync with single-lead edits
+    // ✅ GlobalIndustry sync (unchanged)
     try {
       const newIndustry = (updated as any).industry as string | undefined;
       if (oldIndustry !== newIndustry) {
         const GlobalIndustry = (await import("@/lib/GlobalIndustry")).default;
         const { normalizeIndustry } = await import("@/lib/industry");
 
-        // decrement old (if it existed and no longer used)
         if (oldIndustry && oldIndustry.trim()) {
           await GlobalIndustry.updateOne(
             { normalized: normalizeIndustry(oldIndustry) },
@@ -650,7 +881,6 @@ export async function PATCH(req: Request) {
           );
         }
 
-        // increment / upsert new
         if (newIndustry && newIndustry.trim()) {
           const raw = newIndustry.trim();
           await GlobalIndustry.updateOne(
@@ -672,7 +902,7 @@ export async function PATCH(req: Request) {
       console.error("GlobalIndustry sync (PATCH) failed:", e);
     }
 
-    // ── Send assignment email (non-blocking) ───────────────────────────────
+    // ── Assignment email
     if (
       updates.assignedTo !== undefined &&
       updates.assignedTo !== inquiry.assignedTo &&
@@ -695,7 +925,6 @@ export async function PATCH(req: Request) {
       }
     }
 
-    // ── Broadcast to all connected clients (SSE) ───────────────────────────
     try {
       broadcastLeadUpdate(updated);
     } catch (e) {
@@ -746,7 +975,6 @@ export async function DELETE(req: Request) {
         { status: 404 }
       );
 
-    // Best-effort: purge all attachments from Cloudinary (non-blocking)
     if (
       Array.isArray((deleted as any).attachments) &&
       (deleted as any).attachments.length > 0
@@ -766,7 +994,6 @@ export async function DELETE(req: Request) {
       ).catch((e) => console.error("Cloudinary delete cleanup failed:", e));
     }
 
-    // Broadcast deletion so connected clients drop the row immediately
     try {
       broadcastLeadUpdate({ _id: id, __deleted: true });
     } catch (e) {

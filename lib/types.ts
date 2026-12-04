@@ -8,8 +8,38 @@ export type ServiceCategory =
 
 export type RequirementType = "Commodity" | "Service";
 
-export type LeadStatus = "Interested" | "Pending" | "Call Back" | "Approved" | "Not Interested";
-export type CommunicationMode = "Call" | "WhatsApp Msg" | "WhatsApp Call" | "Text Msg" | "Email" | "Zoom Meeting" | "Onsite Meeting";
+// ✅ UPDATED — added "Select" and "Reached Out"
+export type LeadStatus =
+  | "Select"
+  | "Reached Out"
+  | "Interested"
+  | "Pending"
+  | "Call Back"
+  | "Approved"
+  | "Not Interested";
+
+export type CommunicationMode =
+  | "Call"
+  | "WhatsApp Msg"
+  | "WhatsApp Call"
+  | "Text Msg"
+  | "Email"
+  | "Zoom Meeting"
+  | "Onsite Meeting";
+
+// ✅ NEW — mandatory lead source name
+export type LeadSourceName =
+  | "Website Form"
+  | "Facebook"
+  | "Instagram"
+  | "LinkedIn"
+  | "WhatsApp"
+  | "Referral"
+  | "Cold Call"
+  | "Walk-in"
+  | "Email Campaign"
+  | "Google Ads"
+  | "Other";
 
 export interface AuditLog {
   action: string;
@@ -31,8 +61,19 @@ export interface SubmissionLocation {
 
 export interface IndustrySuggestion {
   name: string;
-  count: number;      // how many leads use it
-  exact: boolean;     // true = exact match to query
+  count: number;
+  exact: boolean;
+}
+
+// ✅ NEW — next scheduled call (single upcoming schedule)
+export interface ScheduledFollowUp {
+  status: string;
+  _id?: string;
+  date: string;      // ISO string — future date
+  time: string;      // "HH:mm" — e.g. "14:30"
+  note?: string;
+  createdBy: string;
+  createdAt: string;
 }
 
 export interface InquiryData {
@@ -43,19 +84,20 @@ export interface InquiryData {
   clientType: ClientType;
   consultantName: string;
   consultantId?: string;
-country?: string;
- industry?: string; 
+  country?: string;
+  industry?: string;
+
   // ✅ NEW — client region classification
   isInternationalClient?: boolean;
   clientRegion?: "Local" | "International";
 
   companyWebsite?: string;
-  socialLinks?: SocialLink[];          // ← changed from string to array
+  socialLinks?: SocialLink[];
   location?: string;
   jobTitle?: string;
   clientRequirements?: string;
-createdBy?: string;
-createdById?: string;
+  createdBy?: string;
+  createdById?: string;
   companyName?: string;
   designation?: string;
   requirementType?: RequirementType;
@@ -114,21 +156,29 @@ createdById?: string;
   competitorNamesUrls?: string;
   preferredContactMethod?: string;
   preferredContactTime?: string;
- 
-      agreeToTerms: boolean;
+
+  agreeToTerms: boolean;
   subscribeUpdates?: boolean;
   attachments?: LeadAttachment[];
-      leadCreatedAt?: string; // ISO string
-  source?: "form" | "manual" | "import";  // ✅ NEW
+  leadCreatedAt?: string; // ISO string
 
-  followUps?: FollowUp[]; // <--- Add this here
+  // ✅ NEW — how the lead entered the system
+  source?: "form" | "manual" | "import";
 
+  // ✅ NEW — mandatory source name + optional source link
+  sourceName: string;
 
+  sourceLink?: string;
+
+  // ✅ NEW — next scheduled call
+  scheduledFollowUp?: ScheduledFollowUp;
+
+  followUps?: FollowUp[];
 }
 
 export interface SocialLink {
-  name: string;   // e.g. "Facebook", "Instagram", "LinkedIn"
-  url: string;    // e.g. "https://facebook.com/company"
+  name: string;
+  url: string;
 }
 
 export interface InquiryDoc extends InquiryData {
@@ -143,8 +193,7 @@ export interface InquiryDoc extends InquiryData {
   onsiteAddress?: string;
   auditLogs: AuditLog[];
   submissionLocation?: SubmissionLocation;
-    followUps?: FollowUp[]; // <--- Add this
-
+  followUps?: FollowUp[];
 }
 
 export type Role = "admin" | "business_developer";
@@ -183,11 +232,11 @@ export interface ChatMessage {
 
 export interface LeadAttachment {
   _id?: string;
-  url: string;          // Cloudinary secure_url
-  publicId: string;     // For deletion
-  fileName: string;     // Original name
-  fileType: string;     // mime: application/pdf, application/vnd.openxmlformats...
-  fileSize: number;     // bytes
+  url: string;
+  publicId: string;
+  fileName: string;
+  fileType: string;
+  fileSize: number;
   uploadedBy: string;
   uploadedAt: string;
 }

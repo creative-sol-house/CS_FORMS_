@@ -8,8 +8,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title || "New update", {
       body: data.body,
-      icon: "/icons/icon-192.png",
-      badge: "/icons/badge-72.png", // small monochrome icon (Android)
+      icon: "/icons/icon-192-v2.png",
+      badge: "/icons/icon-192-v2.png",
       tag: data.tag,                // same tag = replaces older notification
       data: { url: data.url || "/" },
     })

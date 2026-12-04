@@ -7,19 +7,21 @@ function urlBase64ToUint8Array(base64: string) {
 
 export async function enablePush(): Promise<"granted" | "denied" | "unsupported" | "error"> {
   try {
-    if (!("serviceWorker" in navigator) || !("PushManager" in window)) return "unsupported";
+    if (
+      !("Notification" in window) ||
+      !("serviceWorker" in navigator) ||
+      !("PushManager" in window)
+    ) {
+      return "unsupported";
+    }
 
     const permission = await Notification.requestPermission();
-    console.log("[push] permission:", permission);
     if (permission !== "granted") return "denied";
 
     const vapid = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-    console.log("[push] vapid key present:", !!vapid);
     if (!vapid) throw new Error("NEXT_PUBLIC_VAPID_PUBLIC_KEY is missing in the client build");
 
     const reg = await navigator.serviceWorker.register("/sw.js");
-    await navigator.serviceWorker.ready;
-    console.log("[push] service worker ready, scope:", reg.scope);
 
     let sub = await reg.pushManager.getSubscription();
     if (!sub) {
@@ -27,21 +29,24 @@ export async function enablePush(): Promise<"granted" | "denied" | "unsupported"
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(vapid),
       });
-      console.log("[push] new browser subscription created");
     }
 
-    const res = await fetch("/api/push/subscribe", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify(sub),
-    });
-    console.log("[push] subscribe API status:", res.status, await res.text());
-    if (!res.ok) throw new Error("Subscribe API failed: " + res.status);
-
+    await savePushSubscription(sub);
     return "granted";
   } catch (err) {
     console.error("[push] FAILED:", err);
     return "error";
+  }
+}
+
+export async function savePushSubscription(subscription: PushSubscription): Promise<void> {
+  const res = await fetch("/api/push/subscribe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(subscription),
+  });
+  if (!res.ok) {
+    throw new Error(`Saving push subscription failed: ${res.status}`);
   }
 }
