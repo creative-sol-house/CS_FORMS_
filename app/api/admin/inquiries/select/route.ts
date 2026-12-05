@@ -74,7 +74,6 @@ export async function GET(req: Request) {
     // ── Status must be exactly "Select"
     const statusQuery = { status: "Select" };
 
-    // ── Optional industry filter
     const industry = url.searchParams.get("industry")?.trim();
     const query =
       industry && industry !== "all"
