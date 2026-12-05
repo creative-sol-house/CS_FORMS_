@@ -45,7 +45,7 @@ export function pushConfigError(): string | null {
 }
 
 /** Sends to each saved device and forgets the ones the push service says are gone. */
-export async function sendToDevices(subs: any[], payload: PushPayload) {
+export async function sendToDevices(subs: any[], payload: PushPayload, ttl = 86400) {
   const failed: Array<number | undefined> = [];
   let sent = 0;
   await Promise.all(
@@ -54,7 +54,7 @@ export async function sendToDevices(subs: any[], payload: PushPayload) {
         await webpush.sendNotification(
           { endpoint: s.endpoint, keys: s.keys },
           JSON.stringify(payload),
-          { TTL: 86400, urgency: "high" } // deliver promptly, keep for a day if the device is off
+          { TTL: ttl, urgency: "high" } // deliver promptly; ttl = how long to keep it if the device is off
         );
         sent++;
       } catch (err: any) {
@@ -72,7 +72,8 @@ export async function sendToDevices(subs: any[], payload: PushPayload) {
 export async function sendToUsers(
   userIds: Array<string | undefined | null>,
   actorId: string,
-  payload: PushPayload
+  payload: PushPayload,
+  ttl?: number
 ) {
   const problem = pushConfigError();
   if (problem) return console.error("[push]", problem);
@@ -83,7 +84,7 @@ export async function sendToUsers(
   if (!targets.length) return;
 
   const subs = await PushSubscription.find({ userId: { $in: targets } });
-  const { sent } = await sendToDevices(subs, payload);
+  const { sent } = await sendToDevices(subs, payload, ttl);
   console.log(`[push] "${payload.title}": ${targets.length} people, ${sent}/${subs.length} devices`);
 }
 
