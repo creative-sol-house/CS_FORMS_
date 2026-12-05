@@ -828,8 +828,15 @@ export default function AdminClient() {
         <header className="mb-4 sm:mb-6 space-y-3">
           <div className={`flex items-center justify-between gap-3 ${isAdmin ? "pr-12 lg:pr-0" : ""}`}>
             <div className="min-w-0 flex-1">
-              <h1 className="text-lg sm:text-2xl lg:text-3xl font-bold tracking-tight truncate">{title}</h1>
-              <p className="hidden sm:block text-sm text-black/60 mt-0.5">Manage and track your client inquiries</p>
+              <div className="flex items-center gap-2.5 sm:gap-3">
+                {/* plain img so the service worker can show it offline */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/icons/icon-192-v4.png" alt="Leads" width={48} height={48} className="w-10 h-10 sm:w-12 sm:h-12 shrink-0" />
+                <div className="min-w-0">
+                  <h1 className="text-lg sm:text-2xl lg:text-3xl font-bold tracking-tight truncate">{title}</h1>
+                  <p className="hidden sm:block text-sm text-black/60 mt-0.5">Manage and track your client inquiries</p>
+                </div>
+              </div>
               <EnableNotifications />
             </div>
             <ProfileMenu user={user} onPassword={requestPassword} onLogout={logout} />

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { enablePush, pushSupported, subscribeDevice } from "@/lib/push-client";
+import { describePushError, enablePush, pushError, pushSupported, subscribeDevice } from "@/lib/push-client";
 
 type State = "loading" | "unsupported" | "ios-install" | "default" | "granted" | "denied" | "error";
 
@@ -32,6 +32,7 @@ export default function EnableNotifications() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [testResult, setTestResult] = useState("");
+  const [reason, setReason] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -43,7 +44,10 @@ export default function EnableNotifications() {
           await subscribeDevice(); // also moves the device to whoever just signed in
         } catch (e) {
           console.error("[push] could not restore subscription:", e);
-          if (active) setState("error");
+          if (active) {
+            setReason(describePushError(e));
+            setState("error");
+          }
           return;
         }
       }
@@ -61,6 +65,7 @@ export default function EnableNotifications() {
     const result = await enablePush();
     setBusy(false);
     setState(result);
+    setReason(result === "error" ? pushError() : "");
     if (result === "granted") setOpen(false);
     if (result === "default") later(); // browser prompt was closed without a choice
   };
@@ -81,7 +86,7 @@ export default function EnableNotifications() {
       setTestResult(json.message || json.error || "The test failed.");
     } catch (err) {
       console.error("[push] test failed:", err);
-      setTestResult("The test failed. Check your connection and try again.");
+      setTestResult(describePushError(err));
     }
     setBusy(false);
   };
@@ -107,7 +112,7 @@ export default function EnableNotifications() {
     unsupported: "This browser can't show notifications. Try Chrome, Edge, Firefox or Safari.",
     "ios-install": "On iPhone or iPad: tap Share, choose Add to Home Screen, then open the app from there.",
     denied: "Notifications are blocked. Tap the lock icon next to the address (or open app settings), allow Notifications, then reload.",
-    error: "Notifications could not be turned on. Check your connection and try again.",
+    error: `Notifications could not be turned on. ${reason || "Check your connection and try again."}`,
   };
 
   return (

@@ -65,7 +65,7 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title || "New update", {
       body: data.body,
-      icon: "/icons/icon-192-v3.png",
+      icon: "/icons/icon-192-v4.png",
       tag: data.tag, // same tag replaces the older notification...
       renotify: !!data.tag, // ...but still alerts the user
       vibrate: [120, 60, 120],
