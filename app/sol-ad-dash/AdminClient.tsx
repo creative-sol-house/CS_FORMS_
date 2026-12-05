@@ -2,20 +2,25 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { InquiryDoc, SessionUser, UserDoc, ServiceCategory } from "@/lib/types";
+import { InquiryDoc, SessionUser, UserDoc, ServiceCategory, hasOpenMeeting, draftKey } from "@/lib/types";
 import Sidebar from "@/components/Sidebar";
-import UsersPanel from "@/components/UsersPanel";
-import UserAnalysisPanel from "@/components/UserAnalysisPanel";
-import LeadAnalysisPanel from "@/components/LeadAnalysisPanel";
-import ManageLeadModal from "@/components/ManageLeadModal";
 import UpNextWidget from "@/components/up-next-widget";
-import ChatModal from "@/components/ChatModal";
-import LeadForm from "@/components/LeadForm";
 import InstallButton from "@/components/install-button";
-import SchedulePage from "@/components/schedule-page";
 import EnableNotifications from "@/components/EnableNotifications";
-import FreshLeadsPage from "@/components/fresh-leads";
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
+import { disablePush } from "@/lib/push-client";
+import dynamic from "next/dynamic";
+
+// Loaded only when first shown, to keep the first page load small
+const UsersPanel = dynamic(() => import("@/components/UsersPanel"));
+const UserAnalysisPanel = dynamic(() => import("@/components/UserAnalysisPanel"));
+const LeadAnalysisPanel = dynamic(() => import("@/components/LeadAnalysisPanel"));
+const ManageLeadModal = dynamic(() => import("@/components/ManageLeadModal"));
+const ChatModal = dynamic(() => import("@/components/ChatModal"));
+const LeadForm = dynamic(() => import("@/components/LeadForm"));
+const SchedulePage = dynamic(() => import("@/components/schedule-page"));
+const FreshLeadsPage = dynamic(() => import("@/components/fresh-leads"));
+const TrendChart = dynamic(() => import("@/components/dashboard-charts").then((m) => m.TrendChart), { ssr: false });
+const StatusChart = dynamic(() => import("@/components/dashboard-charts").then((m) => m.StatusChart), { ssr: false });
 
 /* ───────────────────────── constants ───────────────────────── */
 
@@ -144,7 +149,7 @@ const api = async (url: string, method: string, body?: unknown) => {
 
 const inputCls = "w-full px-2.5 py-1.5 bg-white border border-stone-300 rounded-lg text-xs sm:text-sm text-black outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20";
 const labelCls = "block text-[9px] font-bold text-stone-500 mb-0.5 uppercase tracking-wider";
-const cardCls = "bg-white border border-stone-200 rounded-2xl shadow-sm";
+const cardCls = "bg-white border border-stone-200 rounded-xl shadow-sm";
 const focusCls = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50";
 
 function Icon({ d, className = "w-4 h-4", sw = 2 }: { d: string[]; className?: string; sw?: number }) {
@@ -168,24 +173,23 @@ function IconButton({ children, label, onClick, badge, danger }: { children: Rea
                : "bg-stone-50 border-stone-200 text-stone-600 hover:bg-indigo-50 hover:border-indigo-200 hover:text-indigo-700"}`}
     >
       {children}
-      {badge && <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-rose-500 rounded-full ring-2 ring-white motion-safe:animate-pulse" />}
+      {badge && <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-rose-500 rounded-full ring-2 ring-white"/>}
     </button>
   );
 }
 
 const PILL = {
-  indigo: { b: "border-indigo-200 hover:border-indigo-500 text-indigo-600", f: "from-indigo-600 to-indigo-500" },
-  emerald: { b: "border-emerald-200 hover:border-emerald-500 text-emerald-600", f: "from-emerald-600 to-emerald-500" },
-  amber: { b: "border-amber-200 hover:border-amber-500 text-amber-600", f: "from-amber-500 to-amber-400" },
+  indigo: "text-indigo-600",
+  emerald: "text-emerald-600",
+  amber: "text-amber-600",
 };
 function Pill({ icon, label, tone = "indigo", href, onClick, solid }: { icon: string[]; label: string; tone?: keyof typeof PILL; href?: string; onClick?: () => void; solid?: boolean }) {
-  const cls = `group relative flex items-center gap-1.5 px-3.5 py-1.5 sm:px-4 sm:py-2 overflow-hidden rounded-full border-2 text-[11px] sm:text-sm font-bold shadow-sm shrink-0 whitespace-nowrap transition duration-300 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95 ${focusCls} ${
-    solid ? "bg-indigo-600 border-indigo-600 text-white hover:text-indigo-700" : `bg-white hover:text-white ${PILL[tone].b}`}`;
+  const cls = `flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg border text-[11px] sm:text-sm font-semibold shrink-0 whitespace-nowrap transition-colors ${focusCls} ${
+    solid ? "bg-indigo-600 border-indigo-600 text-white hover:bg-indigo-700" : "bg-white border-stone-200 text-stone-700 hover:bg-stone-50 hover:border-stone-300"}`;
   const inner = (
     <>
-      <span className={`absolute inset-0 translate-y-full group-hover:translate-y-0 transition-transform duration-300 ease-out ${solid ? "bg-white" : `bg-linear-to-t ${PILL[tone].f}`}`} />
-      <Icon d={icon} className="relative z-10 w-3.5 h-3.5 sm:w-4 sm:h-4 transition-transform duration-300 group-hover:scale-110" sw={2.3} />
-      <span className="relative z-10">{label}</span>
+      <Icon d={icon} className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${solid ? "" : PILL[tone]}`} sw={2} />
+      <span>{label}</span>
     </>
   );
   return href ? <Link href={href} className={cls}>{inner}</Link> : <button onClick={onClick} className={cls}>{inner}</button>;
@@ -196,8 +200,8 @@ function StatCard({ label, value, sub, tone = "stone", active, onClick, hero, pc
   return (
     <button
       onClick={onClick}
-      className={`text-left p-3 sm:p-4 rounded-2xl shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 ${focusCls} ${
-        hero ? "bg-linear-to-br from-indigo-500 to-indigo-700 text-white" : "bg-white border border-stone-200"} ${active ? `ring-2 ring-offset-2 ${hero ? "ring-indigo-500" : t.ring}` : ""}`}
+      className={`text-left p-3 sm:p-4 rounded-xl shadow-sm transition-colors ${focusCls} ${
+        hero ? "bg-indigo-600 text-white" : "bg-white border border-stone-200 hover:border-stone-300"} ${active ? `ring-2 ring-offset-2 ${hero ? "ring-indigo-500" : t.ring}` : ""}`}
     >
       <p className={`text-[9px] sm:text-[10px] font-bold uppercase tracking-wider mb-1 ${hero ? "text-indigo-100" : t.text}`}>{label}</p>
       <p className={`text-2xl sm:text-3xl font-extrabold tabular-nums ${hero ? "" : "text-stone-800"}`}>{value}</p>
@@ -290,12 +294,11 @@ type Variant = "recent" | "bd" | "all";
 type Ctx = {
   user: SessionUser; isAdmin: boolean; developers: UserDoc[]; users: UserDoc[];
   update: (id: string, u: any) => void; chat: (l: InquiryDoc) => void; view: (l: InquiryDoc) => void;
-  remove: (id: string) => void; canEdit: (l: InquiryDoc) => boolean;
+  remove: (id: string) => void; canEdit: (l: InquiryDoc) => boolean; edit: (l: InquiryDoc) => void;
 };
 
 function LeadList({ leads, variant, c }: { leads: InquiryDoc[]; variant: Variant; c: Ctx }) {
   const recent = variant === "recent", bd = variant === "bd", all = variant === "all";
-  const statuses = all ? STATUSES : REAL_STATUSES;
 
   const roleOf = (i: InquiryDoc) => {
     const id = L(i).createdById, name = creatorName(i);
@@ -315,12 +318,17 @@ function LeadList({ leads, variant, c }: { leads: InquiryDoc[]; variant: Variant
     const b = ROLE_BADGE[roleOf(i)];
     return <div className="flex items-center gap-1 min-w-0"><span className="text-[11px] text-stone-700 truncate">{creatorName(i)}</span><Badge cls={b.cls}>{b.label}</Badge></div>;
   };
-  const StatusCell = ({ i }: { i: InquiryDoc }) =>
-    recent ? <Badge cls={STATUS_PILL[i.status] || "bg-stone-100 text-stone-700 border-stone-200"}>{i.status}</Badge> : (
-      <select value={i.status} onChange={(e) => c.update(i._id, { status: e.target.value })} className="w-full min-w-0 text-[10px] border border-stone-200 rounded-md p-1 bg-white focus:border-indigo-400 outline-none">
-        {statuses.map((s) => <option key={s}>{s}</option>)}
-      </select>
-    );
+  // "Select" sends the lead back to Fresh Leads, so it drops off this list
+  const setStatus = (i: InquiryDoc, status: string) => {
+    if (status === "Select" && !window.confirm(`Move ${leadTitle(i)} to Fresh Leads? It will leave the dashboard.`)) return;
+    c.update(i._id, { status });
+  };
+  const StatusCell = ({ i }: { i: InquiryDoc }) => (
+    <select value={i.status} onChange={(e) => setStatus(i, e.target.value)} aria-label={`Status of ${leadTitle(i)}`}
+      className={`w-full min-w-0 text-[10px] border rounded-md p-1 focus:border-indigo-400 outline-none ${recent ? STATUS_PILL[i.status] || "bg-white border-stone-200" : "bg-white border-stone-200"}`}>
+      {STATUSES.map((s) => <option key={s} value={s} className="bg-white text-black">{s === "Select" ? "Select (Fresh Leads)" : s}</option>)}
+    </select>
+  );
   const Assigned = ({ i }: { i: InquiryDoc }) => {
     if (all && c.isAdmin)
       return (
@@ -343,7 +351,7 @@ function LeadList({ leads, variant, c }: { leads: InquiryDoc[]; variant: Variant
       <div className="flex items-center justify-end gap-1">
         <IconButton label="Chat" onClick={() => c.chat(i)} badge={unread}><Icon d={ICON.chat} className={size} /></IconButton>
         <IconButton label="View" onClick={() => c.view(i)}><Icon d={ICON.eye} className={size} /></IconButton>
-        {all && c.canEdit(i) && <IconButton label="Edit" onClick={() => c.view(i)}><Icon d={ICON.edit} className={size} /></IconButton>}
+        {c.canEdit(i) && <IconButton label="Edit" onClick={() => c.edit(i)}><Icon d={ICON.edit} className={size} /></IconButton>}
         {all && c.isAdmin && <IconButton label="Delete" danger onClick={() => c.remove(i._id)}><Icon d={ICON.trash} className={size} /></IconButton>}
       </div>
     );
@@ -354,11 +362,11 @@ function LeadList({ leads, variant, c }: { leads: InquiryDoc[]; variant: Variant
   type Col = { h: string; w: string; cell: (i: InquiryDoc) => ReactNode; right?: boolean };
   const cols: Col[] = (
     recent ? [
-      { h: "Client", w: "28%", cell: (i) => <Client i={i} /> },
+      { h: "Client", w: "26%", cell: (i) => <Client i={i} /> },
       { h: "Service", w: "15%", cell: (i) => <Txt v={i.serviceCategory} /> },
       { h: "Industry", w: "15%", cell: (i) => <Industry i={i} /> },
       { h: "Created By", w: "22%", cell: (i) => <Creator i={i} /> },
-      { h: "Status", w: "12%", cell: (i) => <StatusCell i={i} /> },
+      { h: "Status", w: "14%", cell: (i) => <StatusCell i={i} /> },
       { h: "Date", w: "8%", right: true, cell: (i) => <span className="text-[10px] text-stone-500">{new Date(i.createdAt).toLocaleDateString()}</span> },
     ] : bd ? [
       { h: "Client", w: "24%", cell: (i) => <Client i={i} /> },
@@ -390,7 +398,7 @@ function LeadList({ leads, variant, c }: { leads: InquiryDoc[]; variant: Variant
             <li key={i._id} className="px-3 py-3 space-y-1.5 active:bg-stone-50">
               <div className="flex items-start justify-between gap-2">
                 <Client i={i} />
-                {recent ? <StatusCell i={i} /> : unread > 0 && <span className="shrink-0 min-w-4.5 h-4.5 px-1 flex items-center justify-center rounded-full bg-rose-600 text-white text-[9px] font-bold">{unread}</span>}
+                {recent ? <div className="w-28 shrink-0"><StatusCell i={i} /></div> : unread > 0 && <span className="shrink-0 min-w-4.5 h-4.5 px-1 flex items-center justify-center rounded-full bg-rose-600 text-white text-[9px] font-bold">{unread}</span>}
               </div>
               <div className="flex items-center gap-1.5 text-[10px] text-stone-500 flex-wrap">
                 <Creator i={i} />
@@ -550,6 +558,9 @@ function ProfileMenu({ user, onPassword, onLogout }: { user: SessionUser; onPass
 
 /* ───────────────────────── main ───────────────────────── */
 
+// Lets the app open while offline; cleared on sign-out
+const USER_KEY = "last-user";
+
 export default function AdminClient() {
   const router = useRouter();
   const tab = useSearchParams().get("tab") || "dashboard";
@@ -558,12 +569,16 @@ export default function AdminClient() {
   const [checking, setChecking] = useState(true);
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState("");
-  const [inquiries, setInquiries] = useState<InquiryDoc[]>([]);
+  const [allInquiries, setInquiries] = useState<InquiryDoc[]>([]);
+  // Fresh leads ("Select") stay off the dashboard until their status is updated
+  const inquiries = useMemo(() => allInquiries.filter((i) => i.status !== "Select"), [allInquiries]);
   const [allUsers, setAllUsers] = useState<UserDoc[]>([]);
   const [analysis, setAnalysis] = useState<any[]>([]);
   const [af, setAf] = useState<Filters>(EMPTY); // admin / total leads filters
   const [bf, setBf] = useState<Filters>(EMPTY); // business-developer dashboard filters
   const [selected, setSelected] = useState<InquiryDoc | null>(null);
+  // Keeps a card mounted while its popup is open, so the success screen isn't cut off
+  const [closingId, setClosingId] = useState<string | null>(null);
   const [chatLead, setChatLead] = useState<InquiryDoc | null>(null);
   const [editingLead, setEditingLead] = useState<InquiryDoc | null>(null);
   const [addOpen, setAddOpen] = useState(false);
@@ -594,19 +609,63 @@ export default function AdminClient() {
   };
   const bootstrap = async (u: SessionUser) => {
     setUser(u);
-    await loadInquiries();
-    if (u.role === "admin") { await loadUsers(); await loadAnalysis(); }
+    // In parallel; analysis is only used on its own tab, so don't wait for it
+    if (u.role === "admin") loadAnalysis();
+    await Promise.all([loadInquiries(), u.role === "admin" ? loadUsers() : null]);
   };
 
   useEffect(() => {
     (async () => {
       try {
         const res = await fetch("/api/auth/me", { cache: "no-store" });
-        if (res.ok) await bootstrap((await res.json()).user);
-      } catch {} finally { setChecking(false); }
+        if (res.ok) {
+          const me = (await res.json()).user;
+          try { localStorage.setItem(USER_KEY, JSON.stringify(me)); } catch {}
+          await bootstrap(me);
+        } else if (res.status === 401) {
+          try { localStorage.removeItem(USER_KEY); } catch {}
+        }
+      } catch {
+        // No network: open with the last signed-in user so leads can still be drafted
+        if (!navigator.onLine) {
+          try { setUser(JSON.parse(localStorage.getItem(USER_KEY) || "null")); } catch {}
+        }
+      } finally { setChecking(false); }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Fetch the form code while online so it still opens if the connection drops
+  useEffect(() => {
+    if (!user) return;
+    import("@/components/LeadForm").catch(() => {});
+    import("@/components/ManageLeadModal").catch(() => {});
+    const refresh = () => { loadInquiries().catch(() => {}); };
+    window.addEventListener("online", refresh);
+    return () => window.removeEventListener("online", refresh);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
+
+  // Opened from a notification: ?lead=<id>
+  const leadParam = useSearchParams().get("lead");
+  useEffect(() => {
+    if (!user || !leadParam) return;
+    (async () => {
+      try {
+        const json = await (await fetch(`/api/admin/inquiries?focus=${encodeURIComponent(leadParam)}`, { cache: "no-store" })).json();
+        if (json.success && json.inquiries[0]) setSelected(json.inquiries[0]);
+      } catch {}
+      router.replace(`?tab=${tab}`);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, leadParam]);
+
+  // An unfinished new lead saved on this device
+  const [hasDraft, setHasDraft] = useState(false);
+  useEffect(() => {
+    if (!user || addOpen) return;
+    try { setHasDraft(!!localStorage.getItem(draftKey(user.userId))); } catch {}
+  }, [user, addOpen]);
 
   /* live updates */
   useEffect(() => {
@@ -653,7 +712,9 @@ export default function AdminClient() {
   };
 
   const logout = async () => {
+    await disablePush();
     await fetch("/api/auth/logout", { method: "POST" });
+    try { localStorage.removeItem(USER_KEY); } catch {}
     setUser(null); setInquiries([]);
   };
 
@@ -675,8 +736,18 @@ export default function AdminClient() {
   };
 
   const updateLead = async (id: string, updates: any) => {
-    const json = await api("/api/admin/inquiries", "PATCH", { id, updates });
-    if (!json.success) return;
+    let json;
+    try { json = await api("/api/admin/inquiries", "PATCH", { id, updates }); }
+    catch { return alert("Couldn't save. Check your connection and try again."); }
+    if (!json.success) return alert(json.error || "Couldn't save the change.");
+    setInquiries((p) => p.map((i) => (i._id === id ? json.inquiry : i)));
+    setSelected((p) => (p?._id === id ? json.inquiry : p));
+  };
+
+  /* Throws on failure so the widget's popup can show the error. */
+  const closeFollowUp = async (id: string, followUpStatus: "completed" | "cancelled") => {
+    const json = await api("/api/admin/inquiries", "PATCH", { id, updates: { followUpStatus } });
+    if (!json.success) throw new Error(json.error || "Couldn't update the follow-up. Please try again.");
     setInquiries((p) => p.map((i) => (i._id === id ? json.inquiry : i)));
     setSelected((p) => (p?._id === id ? json.inquiry : p));
   };
@@ -705,7 +776,7 @@ export default function AdminClient() {
   };
 
   const openAdd = (s?: ServiceCategory) => { setAddService(s); setAddOpen(true); };
-  const canEdit = (l: InquiryDoc) => isAdmin || isOwn(l, user);
+  const canEdit = (l: InquiryDoc) => isAdmin || isOwn(l, user) || (!!user && l.assignedTo === user.name);
 
   /* derived */
   const mainLeads = useMemo(() => inquiries.filter((i) => i.status !== "Select"), [inquiries]);
@@ -735,16 +806,16 @@ export default function AdminClient() {
   const upNext = useMemo(() => {
     const now = Date.now();
     return inquiries
-      .filter((l) => l.scheduledFollowUp?.date && l.scheduledFollowUp.status !== "completed" && new Date(l.scheduledFollowUp.date).getTime() >= now - 86400000)
+      .filter((l) => (l._id === closingId || hasOpenMeeting(l)) && l.scheduledFollowUp?.date && new Date(l.scheduledFollowUp.date).getTime() >= now - 86400000)
       .sort((a, b) => new Date(a.scheduledFollowUp!.date).getTime() - new Date(b.scheduledFollowUp!.date).getTime())
       .slice(0, 3);
-  }, [inquiries]);
+  }, [inquiries, closingId]);
 
   /* render */
   if (checking) return <div className="min-h-screen flex items-center justify-center bg-[#fafaf9] text-black">Loading...</div>;
   if (!user) return <LoginScreen onLogin={login} loading={loginLoading} error={loginError} />;
 
-  const ctx: Ctx = { user, isAdmin, developers, users: allUsers, update: updateLead, chat: openChat, view: setSelected, remove, canEdit };
+  const ctx: Ctx = { user, isAdmin, developers, users: allUsers, update: updateLead, chat: openChat, view: setSelected, remove, canEdit, edit: setEditingLead };
   const title = isAdmin ? TITLES[tab] || "Dashboard Overview" : tab === "fresh-leads" || tab === "schedule" ? TITLES[tab] : "My Dashboard";
   const pct = (n: number) => (n / (mainLeads.length || 1)) * 100;
   const goStatus = (status: string) => { patchA({ status }); setView("leads"); };
@@ -758,12 +829,12 @@ export default function AdminClient() {
           <div className={`flex items-center justify-between gap-3 ${isAdmin ? "pr-12 lg:pr-0" : ""}`}>
             <div className="min-w-0 flex-1">
               <h1 className="text-lg sm:text-2xl lg:text-3xl font-bold tracking-tight truncate">{title}</h1>
-              <p className="hidden sm:block text-sm text-black/60 mt-0.5">Manage and track your client inquiries...</p>
+              <p className="hidden sm:block text-sm text-black/60 mt-0.5">Manage and track your client inquiries</p>
               <EnableNotifications />
             </div>
             <ProfileMenu user={user} onPassword={requestPassword} onLogout={logout} />
           </div>
-<div className="flex items-center gap-2 overflow-x-auto scrollbar-hide -mx-3 px-3 sm:mx-0 sm:px-0 py-1">
+<div className="flex flex-wrap items-center gap-2 py-1">
   {tab !== "dashboard" && <Pill href="?tab=dashboard" icon={ICON.grid} label="Dashboard" />}
   {["dashboard", "leads"].includes(tab) && <Pill solid icon={ICON.plus} label="Add" onClick={() => openAdd()} />}
   <Pill href="?tab=schedule" tone="emerald" icon={ICON.calendar} label="Schedule" />
@@ -773,9 +844,22 @@ export default function AdminClient() {
 </div>
         </header>
 
+        {hasDraft && (
+          <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-xs sm:text-sm text-indigo-900">
+            <span className="mr-auto font-medium">You have an unfinished lead saved on this device.</span>
+            <button onClick={() => openAdd()} className="rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-700">Continue</button>
+            <button
+              onClick={() => { if (confirm("Delete this draft?")) { try { localStorage.removeItem(draftKey(user.userId)); } catch {} setHasDraft(false); } }}
+              className="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 font-semibold hover:bg-indigo-100"
+            >
+              Discard
+            </button>
+          </div>
+        )}
+
         {user.passwordRequest && (
           <div className="mb-4 p-3 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl text-xs sm:text-sm">
-            ⏳ Your password reset request is pending admin approval. A new password will be emailed to you.
+            Your password reset request is pending admin approval. A new password will be emailed to you.
           </div>
         )}
 
@@ -794,30 +878,14 @@ export default function AdminClient() {
                 <h3 className="text-sm font-bold text-stone-800">Lead Acquisition Trend</h3>
                 <p className="text-[11px] text-stone-400 mb-3">Volume over time</p>
                 <div className="h-52 sm:h-72 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={trend} margin={{ top: 5, right: 5, left: -25, bottom: 0 }}>
-                      <defs><linearGradient id="colorLeads" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#4f46e5" stopOpacity={0.3} /><stop offset="95%" stopColor="#4f46e5" stopOpacity={0} /></linearGradient></defs>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e7e5e4" />
-                      <XAxis dataKey="date" tick={{ fill: "#78716c", fontSize: 10 }} axisLine={false} tickLine={false} dy={6} />
-                      <YAxis tick={{ fill: "#78716c", fontSize: 10 }} axisLine={false} tickLine={false} allowDecimals={false} width={25} />
-                      <Tooltip contentStyle={{ borderRadius: 8, fontSize: 12 }} />
-                      <Area type="monotone" dataKey="leads" stroke="#4f46e5" strokeWidth={2.5} fill="url(#colorLeads)" />
-                    </AreaChart>
-                  </ResponsiveContainer>
+                  <TrendChart data={trend} />
                 </div>
               </div>
 
               <div className={`${cardCls} p-3 sm:p-5 flex flex-col`}>
                 <h3 className="text-sm font-bold text-stone-800 mb-2">Status Breakdown</h3>
                 <div className="flex-1 min-h-48 relative">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie data={pie} cx="50%" cy="50%" innerRadius={50} outerRadius={74} paddingAngle={4} dataKey="value">
-                        {pie.map((d) => <Cell key={d.name} fill={d.color} />)}
-                      </Pie>
-                      <Tooltip contentStyle={{ borderRadius: 8, fontSize: 12 }} />
-                    </PieChart>
-                  </ResponsiveContainer>
+                  <StatusChart data={pie} />
                   <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
                     <span className="text-2xl font-extrabold text-stone-800 tabular-nums">{mainLeads.length}</span>
                     <span className="text-[9px] font-bold text-stone-400 uppercase tracking-wider">Total</span>
@@ -853,7 +921,9 @@ export default function AdminClient() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5 sm:gap-3">
                   {upNext.map((lead) => (
                     <UpNextWidget key={lead._id} lead={lead} onOpen={() => setSelected(lead)}
-                      onMarkDone={(id) => updateLead(id, { scheduledFollowUp: { ...lead.scheduledFollowUp, status: "completed" } })} />
+                      onMarkDone={(id) => closeFollowUp(id, "completed")}
+                      onCancelMeeting={(id) => closeFollowUp(id, "cancelled")}
+                      onPopupChange={(open) => setClosingId(open ? lead._id : null)} />
                   ))}
                 </div>
               </section>
@@ -875,7 +945,7 @@ export default function AdminClient() {
         {/* ── TOTAL LEADS ── */}
         {tab === "leads" && (
           <div className="space-y-3">
-            <FilterPanel f={af} set={patchA} onClear={() => setAf(EMPTY)} activeCount={activeCount} industries={industries} creators={creators} statusOptions={STATUSES} showTabs unreadTotal={totalUnread} />
+            <FilterPanel f={af} set={patchA} onClear={() => setAf(EMPTY)} activeCount={activeCount} industries={industries} creators={creators} statusOptions={REAL_STATUSES} showTabs unreadTotal={totalUnread} />
             <p className="text-[11px] text-stone-500 px-1">Showing {filtered.length} of {inquiries.length} lead{inquiries.length !== 1 ? "s" : ""}</p>
             <LeadList leads={filtered} variant="all" c={ctx} />
           </div>

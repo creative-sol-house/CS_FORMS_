@@ -1,7 +1,7 @@
 "use client";
 import { useState, useMemo, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { InquiryDoc, UserDoc, LeadAttachment } from "@/lib/types";
+import { InquiryDoc, UserDoc, LeadAttachment, meetingState, MEETING_BADGE } from "@/lib/types";
 import CustomSelect from "./CustomSelect";
 import IndustrySelect from "./IndustrySelect";
 
@@ -27,7 +27,7 @@ const HIDDEN_LEAD_FIELDS = new Set([
   "submissionLocation", "createdBy", "createdById", "consultantId",
   "leadCreatedAt", "source",
   "country", "location", "isInternationalClient", "clientRegion", "socialLinks",
-  "industry",
+  "industry", "scheduledFollowUp",
 ]);
 
 const FIELD_LABELS: Record<string, string> = {
@@ -706,6 +706,44 @@ export default function ManageLeadModal({
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 p-3 sm:p-6">
               {/* RIGHT controls render first on mobile so status/notes are reachable; LEFT first on desktop */}
               <div className="lg:col-span-8 space-y-4 sm:space-y-6 min-w-0 order-2 lg:order-1">
+                {lead.scheduledFollowUp?.date && (
+                  <Card title="Meeting" icon={P.clock} accent="text-indigo-500">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm font-semibold text-stone-800">
+                        {new Date(lead.scheduledFollowUp.date).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
+                      </p>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${MEETING_BADGE[meetingState(lead)].cls}`}>
+                        {MEETING_BADGE[meetingState(lead)].label}
+                      </span>
+                    </div>
+                    {lead.scheduledFollowUp.note && <p className="mt-2 text-sm text-stone-600 break-words">{lead.scheduledFollowUp.note}</p>}
+                    {canEdit && (
+                      <div className="mt-3 flex flex-wrap gap-2 border-t border-stone-100 pt-3">
+                        {([
+                          ["completed", "Mark done", "border-emerald-200 text-emerald-700 hover:bg-emerald-50"],
+                          ["cancelled", "Cancel meeting", "border-rose-200 text-rose-700 hover:bg-rose-50"],
+                          ["pending", "Reopen", "border-stone-200 text-stone-700 hover:bg-stone-50"],
+                        ] as const)
+                          // offer only the outcomes it isn't already in
+                          .filter(([value]) => value !== (lead.scheduledFollowUp?.status || "pending"))
+                          .map(([value, label, cls]) => (
+                            <button
+                              key={value}
+                              type="button"
+                              onClick={() => { if (window.confirm(`${label}?`)) onUpdate({ followUpStatus: value } as any); }}
+                              className={`rounded-lg border bg-white px-3 py-1.5 text-xs font-semibold ${cls}`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        <button type="button" onClick={onEdit} className="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50">
+                          Reschedule or edit
+                        </button>
+                      </div>
+                    )}
+                  </Card>
+                )}
+
                 <Card title="General Information" icon={P.info}>
                   <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-5 sm:gap-6">
                     {generalInfo.map(([label, value, bold]) => (

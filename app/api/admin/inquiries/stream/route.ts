@@ -59,6 +59,8 @@ export async function GET() {
 
   await connectDB();
 
+  let cleanup = () => {};
+
   const stream = new ReadableStream({
     async start(controller) {
       const enc = new TextEncoder();
@@ -84,7 +86,7 @@ export async function GET() {
 
       // ✅ Initial snapshot: created-by-me OR assigned-to-me (non-admin)
       try {
-        const query =
+        const visibility =
           session.role === "admin"
             ? {}
             : {
@@ -94,6 +96,8 @@ export async function GET() {
                   { createdBy: session.name },
                 ],
               };
+        // Fresh leads ("Select") have their own page, so keep them out of the snapshot
+        const query = { $and: [visibility, { status: { $ne: "Select" } }] };
         const inquiries = await Inquiry.find(query).sort({ createdAt: -1 }).lean();
         controller.enqueue(
           enc.encode(
@@ -102,7 +106,7 @@ export async function GET() {
         );
       } catch {}
 
-      const cleanup = () => {
+      cleanup = () => {
         clearInterval(heartbeat);
         subscribers.delete(subscriber);
         try {
@@ -110,11 +114,10 @@ export async function GET() {
         } catch {}
       };
 
-      (controller as any)._cleanup = cleanup;
     },
     cancel() {
-      // Next.js calls this on client disconnect; the listener is
-      // removed via the subscriber set on the next broadcast attempt.
+      // Runs on client disconnect
+      cleanup();
     },
   });
 

@@ -40,8 +40,10 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  const session = await getSession();
+  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { endpoint } = await req.json();
   await connectDB();
-  await PushSubscription.deleteOne({ endpoint });
+  await PushSubscription.deleteOne({ endpoint, userId: String(session.userId) });
   return NextResponse.json({ ok: true });
 }

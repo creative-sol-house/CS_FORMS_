@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { InquiryDoc } from "@/lib/types";
+import { InquiryDoc, isOpenFollowUp } from "@/lib/types";
 
 /* ───────────────────────── helpers ───────────────────────── */
 
@@ -92,14 +92,26 @@ const initials = (name: string) =>
 export default function UpNextWidget({
   lead,
   onMarkDone,
+  onCancelMeeting,
+  onPopupChange,
   onOpen,
 }: {
   lead: InquiryDoc;
   onMarkDone: (leadId: string) => Promise<void>;
+  onCancelMeeting: (leadId: string) => Promise<void>;
+  onPopupChange: (open: boolean) => void;
   onOpen: () => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState<"done" | "cancel" | null>(null);
+  const openPopup = (kind: "done" | "cancel") => {
+    setConfirming(kind);
+    onPopupChange(true);
+  };
+  const closePopup = () => {
+    setConfirming(null);
+    onPopupChange(false);
+  };
 
   // Live countdown — refresh every 30s
   useEffect(() => {
@@ -108,7 +120,9 @@ export default function UpNextWidget({
   }, []);
 
   const s = lead.scheduledFollowUp;
-  if (!s?.date) return null;
+  // Hide the card once it's completed or cancelled, but keep it mounted while the
+  // popup is still showing its success screen (otherwise the popup vanishes instantly).
+  if (!s?.date || (!isOpenFollowUp(s) && !confirming)) return null;
 
   const when = buildDate(s.date, s.time);
   const isPast = when.getTime() < now;
@@ -123,7 +137,7 @@ export default function UpNextWidget({
   return (
     <>
       <div
-        className={`group relative overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm transition-all duration-200 hover:shadow-md ${t.ring}`}
+        className={`group relative overflow-hidden rounded-xl border border-stone-200 bg-white shadow-sm transition-all duration-200 hover:shadow-md ${t.ring}`}
       >
         <span className={`absolute inset-y-0 left-0 w-1 ${t.bar}`} aria-hidden="true" />
 
@@ -134,9 +148,6 @@ export default function UpNextWidget({
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${t.pill}`}
             >
               <span className="relative flex h-1.5 w-1.5">
-                {(tone === "soon" || tone === "overdue") && (
-                  <span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-60 ${t.dot}`} />
-                )}
                 <span className={`relative inline-flex h-1.5 w-1.5 rounded-full ${t.dot}`} />
               </span>
               {status}
@@ -194,7 +205,14 @@ export default function UpNextWidget({
             </button>
             <button
               type="button"
-              onClick={() => setConfirming(true)}
+              onClick={() => openPopup("cancel")}
+              className="flex-1 rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50"
+            >
+              Cancel meeting
+            </button>
+            <button
+              type="button"
+              onClick={() => openPopup("done")}
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:ring-offset-2"
             >
               <Icon d="M5 13l4 4L19 7" className="h-3.5 w-3.5" sw={2.6} />
@@ -206,12 +224,13 @@ export default function UpNextWidget({
 
       {confirming && (
         <ConfirmDoneModal
+          kind={confirming}
           name={name}
           whenLabel={`${dayLabel(when, now)} at ${time12(when)}`}
           note={s.note}
-          onCancel={() => setConfirming(false)}
-          onConfirm={() => onMarkDone(lead._id)}
-          onFinished={() => setConfirming(false)}
+          onCancel={closePopup}
+          onConfirm={() => (confirming === "cancel" ? onCancelMeeting : onMarkDone)(lead._id)}
+          onFinished={closePopup}
         />
       )}
     </>
@@ -221,6 +240,7 @@ export default function UpNextWidget({
 /* ───────────────────────── confirm popup ───────────────────────── */
 
 function ConfirmDoneModal({
+  kind,
   name,
   whenLabel,
   note,
@@ -228,6 +248,7 @@ function ConfirmDoneModal({
   onConfirm,
   onFinished,
 }: {
+  kind: "done" | "cancel";
   name: string;
   whenLabel: string;
   note?: string;
@@ -238,6 +259,7 @@ function ConfirmDoneModal({
   const [phase, setPhase] = useState<"ask" | "saving" | "done">("ask");
   const [error, setError] = useState("");
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const isCancel = kind === "cancel";
 
   // Focus the primary action, lock page scroll, Esc to cancel
   useEffect(() => {
@@ -283,8 +305,8 @@ function ConfirmDoneModal({
             <span className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-600 ring-8 ring-emerald-50">
               <Icon d="M5 13l4 4L19 7" className="h-8 w-8" sw={2.8} />
             </span>
-            <h2 className="mt-5 text-lg font-semibold text-stone-900">Follow-up completed</h2>
-            <p className="mt-1 text-sm text-stone-500">Nice work — it's off your list.</p>
+            <h2 className="mt-5 text-lg font-semibold text-stone-900">{isCancel ? "Meeting cancelled" : "Follow-up completed"}</h2>
+            <p className="mt-1 text-sm text-stone-500">{isCancel ? "It's off your list." : "Nice work — it's off your list."}</p>
           </div>
         ) : (
           <>
@@ -293,10 +315,12 @@ function ConfirmDoneModal({
                 <Icon d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" className="h-7 w-7" sw={2} />
               </span>
               <h2 id="done-title" className="mt-4 text-lg font-semibold text-stone-900">
-                Mark this follow-up as done?
+                {isCancel ? "Cancel this meeting?" : "Mark this follow-up as done?"}
               </h2>
               <p className="mt-1 text-sm text-stone-500">
-                Only confirm once you've spoken with the lead.
+                {isCancel
+                  ? "Use this if the meeting was called off or not approved."
+                  : "Only confirm once you've spoken with the lead."}
               </p>
 
               <div className="mt-5 rounded-2xl bg-stone-50 px-4 py-3 text-left ring-1 ring-inset ring-stone-100">
@@ -322,14 +346,16 @@ function ConfirmDoneModal({
                 disabled={phase === "saving"}
                 className="flex-1 rounded-xl border border-stone-200 bg-white px-4 py-2.5 text-sm font-semibold text-stone-700 transition-colors hover:bg-stone-100 disabled:opacity-50"
               >
-                Not yet
+                {isCancel ? "Keep it" : "Not yet"}
               </button>
               <button
                 ref={confirmRef}
                 type="button"
                 onClick={confirm}
                 disabled={phase === "saving"}
-                className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:ring-offset-2 disabled:opacity-70"
+                className={`inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:opacity-70 ${
+                  isCancel ? "bg-rose-600 hover:bg-rose-700 focus-visible:ring-rose-500/50" : "bg-emerald-600 hover:bg-emerald-700 focus-visible:ring-emerald-500/50"
+                }`}
               >
                 {phase === "saving" ? (
                   <>
@@ -337,7 +363,7 @@ function ConfirmDoneModal({
                     Saving…
                   </>
                 ) : (
-                  "Yes, mark done"
+                  isCancel ? "Yes, cancel it" : "Yes, mark done"
                 )}
               </button>
             </div>
@@ -349,7 +375,6 @@ function ConfirmDoneModal({
   );
 }
 
-/* ───────────────────────── icon ───────────────────────── */
 
 function Icon({ d, className = "h-4 w-4", sw = 2 }: { d: string; className?: string; sw?: number }) {
   return (

@@ -76,6 +76,34 @@ export interface ScheduledFollowUp {
   createdAt: string;
 }
 
+/** A follow-up stays on the widget and schedule until it is completed or cancelled.
+ *  Old records have no status at all, so they count as open. */
+export const isOpenFollowUp = (s?: { status?: string } | null) =>
+  s?.status !== "completed" && s?.status !== "cancelled";
+
+/** True if a lead has a meeting that should still be listed. */
+export const hasOpenMeeting = (l: { status?: string; scheduledFollowUp?: { date?: string; status?: string } }) =>
+  !!l.scheduledFollowUp?.date && isOpenFollowUp(l.scheduledFollowUp) && l.status !== "Approved";
+
+export type MeetingState = "open" | "done" | "cancelled" | "approved";
+
+/** How a lead's meeting should be labelled in the calendar and records. */
+export const meetingState = (l: { status?: string; scheduledFollowUp?: { status?: string } }): MeetingState =>
+  l.scheduledFollowUp?.status === "cancelled" ? "cancelled"
+  : l.scheduledFollowUp?.status === "completed" ? "done"
+  : l.status === "Approved" ? "approved"
+  : "open";
+
+export const MEETING_BADGE: Record<MeetingState, { label: string; cls: string }> = {
+  open: { label: "Scheduled", cls: "bg-indigo-50 text-indigo-700 border-indigo-200" },
+  done: { label: "Done", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+  cancelled: { label: "Cancelled", cls: "bg-rose-50 text-rose-700 border-rose-200" },
+  approved: { label: "Approved", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+};
+
+/** localStorage key for an unsaved lead form. */
+export const draftKey = (userId: string, leadId?: string) => `lead-draft:${userId}:${leadId || "new"}`;
+
 export interface InquiryData {
   serviceCategory?: ServiceCategory;
   fullName?: string;

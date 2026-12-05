@@ -39,7 +39,9 @@ export async function GET(req: Request) {
         return NextResponse.json({ success: true, inquiries: [] });
 
       if (session.role !== "admin") {
-        const ownsIt = (one as any).createdById === session.userId;
+        const ownsIt =
+          (one as any).createdById === session.userId ||
+          (one as any).createdBy === session.name;
         const assigned = one.assignedTo === session.name;
         if (!ownsIt && !assigned) {
           return NextResponse.json(
@@ -65,6 +67,7 @@ export async function GET(req: Request) {
             $or: [
               { assignedTo: session.name },
               { createdById: session.userId },
+              { createdBy: session.name },
             ],
           };
 

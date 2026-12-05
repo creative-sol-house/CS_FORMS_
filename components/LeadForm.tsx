@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useRef, useState, useEffect } from "react";
-import {
+import { draftKey,
   InquiryData,
   ServiceCategory,
   ClientType,
@@ -158,12 +158,23 @@ export default function LeadForm({
   const isEdit = Boolean(leadId);
   const startingService = lockedService ?? initialData?.serviceCategory;
 
-  const [serviceCategory, setServiceCategory] = useState<ServiceCategory | undefined>(startingService);
-  const [step, setStep] = useState<Step>(startingService ? 1 : 0);
+  // Unsaved work is kept on this device and restored the next time the form opens
+  const storageKey = draftKey(consultantId || consultantName, leadId);
+  const [draft] = useState<any>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(storageKey) || "null");
+    } catch {
+      return null;
+    }
+  });
+  const [restored, setRestored] = useState(!!draft);
+
+  const [serviceCategory, setServiceCategory] = useState<ServiceCategory | undefined>(startingService ?? draft?.serviceCategory);
+  const [step, setStep] = useState<Step>(draft?.step ?? (startingService ? 1 : 0));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
 
-  const [data, setData] = useState<Partial<InquiryData>>(() => ({
+  const [baseData] = useState<Partial<InquiryData>>(() => ({
     clientType: "Business",
     consultantName,
     agreeToTerms: true,
@@ -176,18 +187,66 @@ export default function LeadForm({
     scheduledFollowUp: initialData?.scheduledFollowUp || undefined,
     ...initialData,
   }));
+  // The draft holds only changed fields, so other people's newer edits are kept
+  const [data, setData] = useState<Partial<InquiryData>>(() => ({ ...baseData, ...draft?.data }));
 
   const [industry, setIndustryState] = useState<string>(
-    (initialData as any)?.industry || ""
+    draft?.industry ?? ((initialData as any)?.industry || "")
   );
 
-  const [schedule, setSchedule] = useState<ScheduledFollowUp>(
-    initialData?.scheduledFollowUp || emptySchedule()
-  );
+  // The date input works in local YYYY-MM-DD, so convert the stored instant first
+  const [initialSchedule] = useState<ScheduledFollowUp>(() => {
+    const s = initialData?.scheduledFollowUp;
+    if (!s?.date) return emptySchedule();
+    const d = new Date(s.date);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return { ...s, date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` };
+  });
+  const [schedule, setSchedule] = useState<ScheduledFollowUp>(draft?.schedule ?? initialSchedule);
+  const scheduleChanged =
+    schedule.date !== initialSchedule.date ||
+    schedule.time !== initialSchedule.time ||
+    (schedule.note || "") !== (initialSchedule.note || "");
 
   const [attachments, setAttachments] = useState<LeadAttachment[]>(
-    () => (initialData?.attachments as LeadAttachment[] | undefined) ?? []
+    () => draft?.attachments ?? (initialData?.attachments as LeadAttachment[] | undefined) ?? []
   );
+
+  useEffect(() => {
+    const differs = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
+    const changed = Object.fromEntries(
+      Object.entries(data).filter(([k, v]) => k !== "scheduledFollowUp" && differs(v, (baseData as any)[k]))
+    );
+    const next: Record<string, unknown> = {};
+    if (Object.keys(changed).length) next.data = changed;
+    if (industry !== ((initialData as any)?.industry || "")) next.industry = industry;
+    if (differs(schedule, initialSchedule)) next.schedule = schedule;
+    if (differs(attachments, initialData?.attachments ?? [])) next.attachments = attachments;
+    try {
+      if (Object.keys(next).length) {
+        localStorage.setItem(storageKey, JSON.stringify({ ...next, serviceCategory, step }));
+      } else {
+        localStorage.removeItem(storageKey);
+      }
+    } catch {} // storage full or blocked: the form still works, just without a draft
+  }, [data, industry, schedule, attachments, serviceCategory, step, baseData, initialSchedule, initialData, storageKey]);
+
+  const clearDraft = () => {
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {}
+  };
+
+  const discardDraft = () => {
+    clearDraft();
+    setData(baseData);
+    setIndustryState((initialData as any)?.industry || "");
+    setSchedule(initialSchedule);
+    setAttachments((initialData?.attachments as LeadAttachment[] | undefined) ?? []);
+    setServiceCategory(startingService);
+    setStep(startingService ? 1 : 0);
+    setRestored(false);
+  };
 
   const set = <K extends keyof InquiryData>(k: K, v: InquiryData[K]) =>
     setData((d) => ({ ...d, [k]: v }));
@@ -225,7 +284,7 @@ export default function LeadForm({
     }
     
     // ✅ FIX: Properly combine Date + Time before validating
-    if (schedule.date || schedule.time || schedule.note) {
+    if (scheduleChanged && (schedule.date || schedule.time || schedule.note)) {
       if (!schedule.date) {
         e["schedule.date"] = "Date is required";
       } else if (!schedule.time) {
@@ -247,13 +306,17 @@ export default function LeadForm({
       }
     }
     return e;
-  }, [data, step, schedule]);
+  }, [data, step, schedule, scheduleChanged]);
   
   const canAdvance = Object.keys(stepErrors).length === 0;
 
   const submit = async () => {
-    setSaving(true);
     setErr("");
+    if (!navigator.onLine) {
+      setErr("You're offline. Your draft is saved on this device; press save again once you're back online.");
+      return;
+    }
+    setSaving(true);
     try {
       const LOCAL_COUNTRY = "Pakistan";
       const isInternationalClient =
@@ -285,6 +348,7 @@ export default function LeadForm({
               "createdBy", "createdById", "consultantId", "consultantName",
               "status", "notes", "assignedTo", "leadCreatedAt",
               "isInternationalClient", "clientRegion",
+              "scheduledFollowUp", // handled separately below
             ].includes(k)
         );
 
@@ -305,12 +369,7 @@ export default function LeadForm({
 
         // ✅ FIX: Correctly diff the schedule
         if (schedulePayload) {
-          const prev = initialData.scheduledFollowUp;
-          const changed =
-            !prev ||
-            new Date(prev.date).getTime() !== new Date(schedulePayload.date).getTime() ||
-            prev.time !== schedulePayload.time ||
-            (prev.note || "") !== schedulePayload.note;
+          const changed = scheduleChanged;
           if (changed) {
             updates.scheduledFollowUp = schedulePayload;
           }
@@ -355,6 +414,7 @@ export default function LeadForm({
         }
 
         if (Object.keys(updates).length === 0) {
+          clearDraft();
           onClose();
           return;
         }
@@ -366,6 +426,7 @@ export default function LeadForm({
         );
 
         if (!json.success) throw new Error(json.error || "Failed to save lead");
+        clearDraft();
         onSaved(json.inquiry);
         onClose();
         return;
@@ -397,10 +458,16 @@ export default function LeadForm({
       );
 
       if (!json.success) throw new Error(json.error || "Failed to save lead");
+      clearDraft();
       onSaved(json.inquiry);
       onClose();
     } catch (e: any) {
-      setErr(e.message);
+      // fetch throws TypeError when the network fails
+      setErr(
+        e instanceof TypeError
+          ? "Couldn't reach the server. Your draft is saved on this device. Check the leads list before saving again."
+          : e.message
+      );
     } finally {
       setSaving(false);
     }
@@ -444,6 +511,12 @@ export default function LeadForm({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 sm:py-6">
+          {restored && (
+            <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-900">
+              <span>Your unsaved draft has been restored.</span>
+              <button type="button" onClick={discardDraft} className="shrink-0 font-semibold underline">Discard draft</button>
+            </div>
+          )}
           {step === 0 && <StepService value={serviceCategory} onChange={(s) => { setServiceCategory(s); setStep(1); }} />}
           {step === 1 && <StepClient data={data} set={set} errors={stepErrors} industry={industry} setIndustry={setIndustry} />}
           {step === 2 && serviceCategory && <StepServiceDetails service={serviceCategory} data={data} set={set} />}

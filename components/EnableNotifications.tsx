@@ -1,105 +1,150 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { enablePush, savePushSubscription } from "@/lib/push-client";
+import { createPortal } from "react-dom";
+import { enablePush, pushSupported, subscribeDevice } from "@/lib/push-client";
 
-type State =
-  | "loading"
-  | "unsupported"
-  | "default"
-  | "granted"
-  | "denied"
-  | "error";
+type State = "loading" | "unsupported" | "ios-install" | "default" | "granted" | "denied" | "error";
+
+const SNOOZE_KEY = "push-prompt-snoozed";
+const SNOOZE_MS = 3 * 86400000;
+
+const snoozed = () => {
+  try {
+    return Date.now() - Number(localStorage.getItem(SNOOZE_KEY) || 0) < SNOOZE_MS;
+  } catch {
+    return false;
+  }
+};
+
+function currentState(): State {
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const installed =
+    window.matchMedia("(display-mode: standalone)").matches ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  if (ios && !installed) return "ios-install"; // iOS only allows push in installed apps
+  if (!pushSupported()) return "unsupported";
+  return Notification.permission as State;
+}
 
 export default function EnableNotifications() {
   const [state, setState] = useState<State>("loading");
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [testResult, setTestResult] = useState("");
 
   useEffect(() => {
     let active = true;
-    async function initialize() {
+    (async () => {
       await Promise.resolve();
-      if (!active) return;
-
-      if (
-        !("Notification" in window) ||
-        !("serviceWorker" in navigator) ||
-        !("PushManager" in window)
-      ) {
-        setState("unsupported");
-        return;
-      }
-
-      if (Notification.permission === "denied") {
-        setState("denied");
-        return;
-      }
-
-      if (Notification.permission !== "granted") {
-        setState("default");
-        return;
-      }
-
-      try {
-        const registration = await navigator.serviceWorker.getRegistration();
-        const subscription = await registration?.pushManager.getSubscription();
-        if (!active) return;
-        if (!subscription) {
-          setState("default");
+      const s = currentState();
+      if (s === "granted") {
+        try {
+          await subscribeDevice(); // also moves the device to whoever just signed in
+        } catch (e) {
+          console.error("[push] could not restore subscription:", e);
+          if (active) setState("error");
           return;
         }
-
-        await savePushSubscription(subscription);
-        if (active) setState("granted");
-      } catch (error) {
-        console.error("[push] could not restore saved subscription:", error);
-        if (active) setState("error");
       }
-    }
-
-    void initialize();
+      if (!active) return;
+      setState(s);
+      if ((s === "default" || s === "ios-install") && !snoozed()) setOpen(true);
+    })();
     return () => {
       active = false;
     };
   }, []);
 
-  async function handleClick() {
+  const allow = async () => {
+    setBusy(true);
     const result = await enablePush();
+    setBusy(false);
     setState(result);
-  }
+    if (result === "granted") setOpen(false);
+    if (result === "default") later(); // browser prompt was closed without a choice
+  };
 
-  if (state === "loading" || state === "granted") return null; // hide once enabled
+  const later = () => {
+    try {
+      localStorage.setItem(SNOOZE_KEY, String(Date.now()));
+    } catch {}
+    setOpen(false);
+  };
 
-  if (state === "unsupported") {
+  const sendTest = async () => {
+    setBusy(true);
+    setTestResult("Sending…");
+    try {
+      await subscribeDevice(); // re-saves this device if the server lost it
+      const json = await (await fetch("/api/push/test", { method: "POST" })).json();
+      setTestResult(json.message || json.error || "The test failed.");
+    } catch (err) {
+      console.error("[push] test failed:", err);
+      setTestResult("The test failed. Check your connection and try again.");
+    }
+    setBusy(false);
+  };
+
+  if (state === "loading") return null;
+
+  if (state === "granted")
     return (
-      <p className="max-w-sm text-xs sm:text-sm text-gray-600">
-          Notifications aren&apos;t available in this browser. On iPhone or iPad,
-          add this app to your Home Screen and open it there.
-      </p>
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+        <button
+          type="button"
+          onClick={sendTest}
+          disabled={busy}
+          className="rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-60"
+        >
+          Test notification
+        </button>
+        {testResult && <span role="status" className="text-xs text-stone-600">{testResult}</span>}
+      </div>
     );
-  }
 
-  if (state === "denied") {
-    return (
-      <p className="max-w-sm text-xs sm:text-sm text-red-600">
-        Notifications are blocked. Allow them in your browser or app settings, then reload.
-      </p>
-    );
-  }
+  const help: Partial<Record<State, string>> = {
+    unsupported: "This browser can't show notifications. Try Chrome, Edge, Firefox or Safari.",
+    "ios-install": "On iPhone or iPad: tap Share, choose Add to Home Screen, then open the app from there.",
+    denied: "Notifications are blocked. Tap the lock icon next to the address (or open app settings), allow Notifications, then reload.",
+    error: "Notifications could not be turned on. Check your connection and try again.",
+  };
 
   return (
-    <div className="flex flex-col items-start gap-1">
-      {state === "error" && (
-        <p role="status" className="max-w-sm text-xs text-red-600">
-          Could not enable notifications. Check your connection and try again.
-        </p>
-      )}
+    <div className="mt-1.5">
       <button
         type="button"
-        onClick={handleClick}
-        className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+        onClick={() => setOpen(true)}
+        className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
       >
-        {state === "error" ? "Retry notifications" : "🔔 Enable notifications"}
+        {state === "denied" ? "Notifications blocked: how to fix" : "Turn on notifications"}
       </button>
+
+      {open &&
+        createPortal(
+          <div className="fixed inset-0 z-[110] flex items-end justify-center bg-stone-950/50 sm:items-center sm:p-6" role="dialog" aria-modal="true" aria-labelledby="push-title">
+            <div className="w-full rounded-t-2xl bg-white p-6 text-black shadow-2xl sm:max-w-sm sm:rounded-2xl">
+              <h2 id="push-title" className="text-lg font-semibold">Turn on notifications</h2>
+              <p className="mt-1 text-sm text-stone-600">
+                Get an alert on this device when a lead is assigned to you, a message arrives, or a meeting changes.
+              </p>
+              {help[state] && (
+                <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{help[state]}</p>
+              )}
+              <div className="mt-5 flex gap-2">
+                <button type="button" onClick={later} className="flex-1 rounded-lg border border-stone-200 px-4 py-2.5 text-sm font-semibold text-stone-700 hover:bg-stone-50">
+                  {state === "default" || state === "error" ? "Not now" : "Close"}
+                </button>
+                {(state === "default" || state === "error") && (
+                  <button type="button" onClick={allow} disabled={busy} className="flex-1 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60">
+                    {busy ? "Waiting…" : "Allow"}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

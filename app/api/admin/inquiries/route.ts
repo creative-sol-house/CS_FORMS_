@@ -151,7 +151,9 @@ export async function GET(req: Request) {
         return NextResponse.json({ success: true, inquiries: [] });
 
       if (session.role !== "admin") {
-        const ownsIt = (one as any).createdById === session.userId;
+        const ownsIt =
+          (one as any).createdById === session.userId ||
+          (one as any).createdBy === session.name;
         const assigned = one.assignedTo === session.name;
         if (!ownsIt && !assigned) {
           return NextResponse.json(
@@ -172,6 +174,7 @@ export async function GET(req: Request) {
             $or: [
               { assignedTo: session.name },
               { createdById: session.userId },
+              { createdBy: session.name },
             ],
           };
 
@@ -361,9 +364,13 @@ export async function POST(req: Request) {
 
     const lead = await Inquiry.create(payload);
 
-    after(() =>
-      notifyLeadCreated(lead, session.userId, session.name)
-    );
+    after(async () => {
+      await notifyLeadCreated(lead, session.userId, session.name);
+      // A lead can be assigned at creation, so tell that person too
+      if (lead.assignedTo) {
+        await notifyAssigned(lead, lead.assignedTo, undefined, session.userId, session.name);
+      }
+    });
 
     // ✅ Keep GlobalIndustry registry in sync
     try {
@@ -561,24 +568,13 @@ export async function PATCH(req: Request) {
 
     // ── PERMISSIONS ────────────────────────────────────────────
     if (session.role !== "admin") {
-      const isEditingFormData = Object.keys(updates).some(
-        (key) =>
-          !["status", "notes", "assignedTo", "newMessage", "markRead"].includes(
-            key
-          )
-      );
-
       const createdById = (inquiry as any).createdById as string | undefined;
-      const ownsIt = createdById === session.userId;
+      const ownsIt =
+        createdById === session.userId ||
+        (inquiry as any).createdBy === session.name;
       const assigned = inquiry.assignedTo === session.name;
 
-      if (isEditingFormData && !ownsIt) {
-        return NextResponse.json(
-          { success: false, error: "You can only edit leads you created." },
-          { status: 403 }
-        );
-      }
-
+      // The creator and the current assignee can both edit the lead
       if (!ownsIt && !assigned) {
         return NextResponse.json(
           { success: false, error: "Forbidden" },
@@ -650,6 +646,26 @@ export async function PATCH(req: Request) {
       delete updates.forceIndustry;
     }
 
+    // ── Close a follow-up (done / cancelled) ───────────────────
+    // Only touches scheduledFollowUp.status: no date validation (the meeting
+    // is usually in the past by now) and no change to the lead's status.
+    const followUpStatus = updates.followUpStatus;
+    delete updates.followUpStatus;
+    if (followUpStatus !== undefined) {
+      if (!["pending", "completed", "cancelled"].includes(followUpStatus)) {
+        return NextResponse.json(
+          { success: false, error: "followUpStatus must be 'pending', 'completed' or 'cancelled'" },
+          { status: 400 }
+        );
+      }
+      if (!inquiry.scheduledFollowUp?.date) {
+        return NextResponse.json(
+          { success: false, error: "This lead has no scheduled follow-up." },
+          { status: 400 }
+        );
+      }
+    }
+
     // ── Extract custom payloads BEFORE diffing / $set
     const newMessage: string | undefined = updates.newMessage;
     const markRead: boolean = !!updates.markRead;
@@ -658,6 +674,9 @@ export async function PATCH(req: Request) {
 
     // ── Delete immutable/system fields
     delete updates._id;
+    delete updates.createdBy;
+    delete updates.createdById;
+    delete updates.consultantId;
     delete updates.auditLogs;
     delete updates.messages;
     delete updates.createdAt;
@@ -717,6 +736,10 @@ export async function PATCH(req: Request) {
 
     if (notesChanged) {
       updateQuery.$set.notes = nextNotes;
+    }
+
+    if (followUpStatus !== undefined) {
+      updateQuery.$set["scheduledFollowUp.status"] = followUpStatus;
     }
 
     // ── Append new chat message
@@ -785,6 +808,15 @@ export async function PATCH(req: Request) {
       });
     }
 
+    if (followUpStatus !== undefined) {
+      auditEntries.push({
+        action: "Schedule",
+        details: followUpStatus === "pending" ? "Follow-up reopened" : `Follow-up marked ${followUpStatus}`,
+        performedBy: session.name,
+        timestamp: new Date(),
+      });
+    }
+
     if (auditEntries.length > 0) {
       updateQuery.$push = updateQuery.$push || {};
       updateQuery.$push.auditLogs = { $each: auditEntries };
@@ -841,8 +873,8 @@ export async function PATCH(req: Request) {
       );
     }
 
-    const updatedAssignee = updated.assignedTo;
-    if (updatedAssignee && updatedAssignee !== previousAssignee) {
+    const updatedAssignee = updated.assignedTo || "";
+    if (updatedAssignee !== (previousAssignee || "")) {
       after(() =>
         notifyAssigned(
           updated,
@@ -861,8 +893,40 @@ export async function PATCH(req: Request) {
         notifyStakeholders(leadDoc, session.userId, {
           title: `Message on ${leadDoc.fullName || "lead"}`,
           body: `${session.name}: ${chatText.slice(0, 100)}`,
-          url: `/leads/${leadDoc._id}`,
+          url: `/sol-ad-dash?tab=dashboard&lead=${leadDoc._id}`,
           tag: `chat-${leadDoc._id}`,
+        })
+      );
+    }
+
+    if (notesChanged) {
+      const leadDoc = updated as any;
+      after(() =>
+        notifyStakeholders(leadDoc, session.userId, {
+          title: "Note updated",
+          body: `${session.name} · ${leadDoc.fullName || leadDoc.companyName || "lead"}`,
+          url: `/sol-ad-dash?tab=dashboard&lead=${leadDoc._id}`,
+          tag: `note-${leadDoc._id}`,
+        })
+      );
+    }
+
+    // Meeting booked, rescheduled, finished or cancelled
+    const meetingNews =
+      followUpStatus === "completed" ? "Meeting done"
+      : followUpStatus === "cancelled" ? "Meeting cancelled"
+      : followUpStatus === "pending" ? "Meeting reopened"
+      : updates.scheduledFollowUp ? "Meeting scheduled"
+      : updates.scheduledFollowUp === null && inquiry.scheduledFollowUp?.date ? "Meeting removed"
+      : null;
+    if (meetingNews) {
+      const leadDoc = updated as any;
+      after(() =>
+        notifyStakeholders(leadDoc, session.userId, {
+          title: meetingNews,
+          body: `${session.name} · ${leadDoc.fullName || leadDoc.companyName || "lead"}`,
+          url: `/sol-ad-dash?tab=dashboard&lead=${leadDoc._id}`,
+          tag: `meeting-${leadDoc._id}`,
         })
       );
     }

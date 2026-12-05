@@ -29,7 +29,7 @@ export interface IInquiry extends Omit<InquiryData, "scheduledFollowUp">, Docume
     note?: string;
     createdBy?: string;
     createdAt?: Date;
-      status?: "pending" | "completed"; 
+      status?: "pending" | "completed" | "cancelled"; 
 
   };
 }
@@ -75,7 +75,7 @@ const ScheduledFollowUpSchema = new Schema(
     note: { type: String, trim: true, default: "" },
     createdBy: { type: String, trim: true },
     createdAt: { type: Date, default: Date.now },
-      status: { type: String, enum: ["pending", "completed"], default: "pending" },
+      status: { type: String, enum: ["pending", "completed", "cancelled"], default: "pending" },
 
   },
   { _id: true }

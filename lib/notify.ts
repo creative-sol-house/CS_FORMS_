@@ -3,12 +3,6 @@ import { connectDB } from "@/lib/mongodb";
 import PushSubscription from "@/lib/PushSubscription";
 import User from "@/lib/User"; // your user model
 
-webpush.setVapidDetails(
-  process.env.VAPID_SUBJECT!,
-  process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
-  process.env.VAPID_PRIVATE_KEY!
-);
-
 export type PushPayload = { title: string; body: string; url: string; tag?: string };
 
 async function adminIds(): Promise<string[]> {
@@ -25,10 +19,54 @@ async function resolveUserIds(values: Array<string | undefined | null>): Promise
     $or: [
       { _id: { $in: idLike } },
       { name: { $in: vals } },
-      { username: { $in: vals } },
     ],
   }).select("_id").lean();
   return users.map((u: any) => String(u._id));
+}
+
+let configured = false;
+
+/** Returns why push can't be sent, or null when the server keys are ready. */
+export function pushConfigError(): string | null {
+  if (configured) return null;
+  const missing = ["VAPID_SUBJECT", "NEXT_PUBLIC_VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY"].filter((k) => !process.env[k]);
+  if (missing.length) return `Missing on the server: ${missing.join(", ")}`;
+  try {
+    webpush.setVapidDetails(
+      process.env.VAPID_SUBJECT!,
+      process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
+      process.env.VAPID_PRIVATE_KEY!
+    );
+    configured = true;
+    return null;
+  } catch (err: any) {
+    return `Invalid VAPID settings: ${err.message}`;
+  }
+}
+
+/** Sends to each saved device and forgets the ones the push service says are gone. */
+export async function sendToDevices(subs: any[], payload: PushPayload) {
+  const failed: Array<number | undefined> = [];
+  let sent = 0;
+  await Promise.all(
+    subs.map(async (s) => {
+      try {
+        await webpush.sendNotification(
+          { endpoint: s.endpoint, keys: s.keys },
+          JSON.stringify(payload),
+          { TTL: 86400, urgency: "high" } // deliver promptly, keep for a day if the device is off
+        );
+        sent++;
+      } catch (err: any) {
+        console.error("[push] failed:", err.statusCode, err.body || err.message);
+        failed.push(err.statusCode);
+        if (err.statusCode === 404 || err.statusCode === 410) {
+          await PushSubscription.deleteOne({ _id: s._id });
+        }
+      }
+    })
+  );
+  return { sent, failed };
 }
 
 export async function sendToUsers(
@@ -36,38 +74,24 @@ export async function sendToUsers(
   actorId: string,
   payload: PushPayload
 ) {
+  const problem = pushConfigError();
+  if (problem) return console.error("[push]", problem);
+
   await connectDB();
   const resolved = await resolveUserIds(userIds);
   const targets = resolved.filter((id) => id !== actorId);
-  console.log("[push] targets:", targets, "actor:", actorId);
   if (!targets.length) return;
 
   const subs = await PushSubscription.find({ userId: { $in: targets } });
-  console.log("[push] subscriptions found:", subs.length);
-
-  await Promise.allSettled(
-    subs.map(async (s) => {
-      try {
-        await webpush.sendNotification(
-          { endpoint: s.endpoint, keys: s.keys },
-          JSON.stringify(payload)
-        );
-        console.log("[push] sent OK");
-      } catch (err: any) {
-        console.error("[push] failed:", err.statusCode, err.body);
-        if (err.statusCode === 404 || err.statusCode === 410) {
-          await PushSubscription.deleteOne({ _id: s._id });
-        }
-      }
-    })
-  );
+  const { sent } = await sendToDevices(subs, payload);
+  console.log(`[push] "${payload.title}": ${targets.length} people, ${sent}/${subs.length} devices`);
 }
 
 /* ---------- Rule helpers: one per row of your table ---------- */
 
-type LeadLike = { _id: any; fullName?: string; companyName?: string; createdById?: string; assignedTo?: string };
+type LeadLike = { _id: any; fullName?: string; companyName?: string; createdBy?: string; createdById?: string; assignedTo?: string };
 const leadName = (l: LeadLike) => l.fullName || l.companyName || "a lead";
-const leadUrl = (l: LeadLike) => `/leads/${l._id}`;
+const leadUrl = (l: LeadLike) => `/sol-ad-dash?tab=dashboard&lead=${l._id}`;
 
 export async function notifyLeadCreated(lead: LeadLike, actorId: string, actorName: string, fromWebsite = false) {
   await sendToUsers(await adminIds(), actorId, {
@@ -80,11 +104,13 @@ export async function notifyLeadCreated(lead: LeadLike, actorId: string, actorNa
 
 export async function notifyStatusChanged(lead: LeadLike, status: string, actorId: string, actorName: string, actorRole: "admin" | "business_developer") {
   const recipients = actorRole === "admin"
-    ? [lead.createdById, lead.assignedTo]       // admin changed -> creator + assignee
+    ? [lead.createdById, lead.createdBy, lead.assignedTo] // admin changed -> creator + assignee
     : await adminIds();                          // dev changed -> admins
   await sendToUsers(recipients, actorId, {
     title: "Status updated",
-    body: `${actorName} set ${leadName(lead)} to "${status}"`,
+    body: status === "Select"
+      ? `${actorName} moved ${leadName(lead)} to Fresh Leads`
+      : `${actorName} set ${leadName(lead)} to "${status}"`,
     url: leadUrl(lead),
     tag: `status-${lead._id}`,
   });
@@ -92,7 +118,7 @@ export async function notifyStatusChanged(lead: LeadLike, status: string, actorI
 
 // chat, note, follow-up: same audience (creator + assignee + admins)
 export async function notifyStakeholders(lead: LeadLike, actorId: string, payload: PushPayload) {
-  await sendToUsers([lead.createdById, lead.assignedTo, ...(await adminIds())], actorId, payload);
+  await sendToUsers([lead.createdById, lead.createdBy, lead.assignedTo, ...(await adminIds())], actorId, payload);
 }
 
 export async function notifyAssigned(lead: LeadLike, newAssignee: string, oldAssignee: string | undefined, actorId: string, actorName: string) {
@@ -103,8 +129,10 @@ export async function notifyAssigned(lead: LeadLike, newAssignee: string, oldAss
   });
   if (oldAssignee && oldAssignee !== newAssignee) {
     await sendToUsers([oldAssignee], actorId, {
-      title: "Lead reassigned",
-      body: `${leadName(lead)} was reassigned to someone else`,
+      title: newAssignee ? "Lead reassigned" : "Lead unassigned",
+      body: newAssignee
+        ? `${leadName(lead)} was reassigned to someone else`
+        : `You are no longer assigned to ${leadName(lead)}`,
       url: leadUrl(lead),
     });
   }

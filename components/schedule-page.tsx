@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { InquiryDoc, SessionUser } from "@/lib/types";
+import { InquiryDoc, SessionUser, meetingState, MEETING_BADGE } from "@/lib/types";
 import LeadForm from "@/components/LeadForm";
 import ManageLeadModal from "@/components/ManageLeadModal";
 
 type Tab = "calendar" | "list";
-type Scope = "all" | "today" | "upcoming" | "overdue";
+type Scope = "all" | "today" | "upcoming" | "overdue" | "records";
 type Tone = "indigo" | "emerald" | "rose" | "stone";
 
 /* ───────────────────────── helpers ───────────────────────── */
@@ -63,13 +63,15 @@ const AVATARS = [
 ];
 
 const TONE = {
-  indigo: { grad: "from-indigo-500 to-indigo-700", dot: "bg-indigo-500", tile: "bg-indigo-50 text-indigo-700 border-indigo-100", emoji: "🌤️" },
-  emerald: { grad: "from-emerald-500 to-emerald-700", dot: "bg-emerald-500", tile: "bg-emerald-50 text-emerald-700 border-emerald-100", emoji: "🌱" },
-  rose: { grad: "from-rose-500 to-rose-700", dot: "bg-rose-500", tile: "bg-rose-50 text-rose-700 border-rose-100", emoji: "⏰" },
-  stone: { grad: "", dot: "bg-stone-400", tile: "bg-stone-50 text-stone-700 border-stone-200", emoji: "🗓️" },
+  indigo: { grad: "bg-indigo-600", dot: "bg-indigo-500", tile: "bg-indigo-50 text-indigo-700 border-indigo-100" },
+  emerald: { grad: "bg-emerald-600", dot: "bg-emerald-500", tile: "bg-emerald-50 text-emerald-700 border-emerald-100" },
+  rose: { grad: "bg-rose-600", dot: "bg-rose-500", tile: "bg-rose-50 text-rose-700 border-rose-100" },
+  stone: { grad: "", dot: "bg-stone-400", tile: "bg-stone-50 text-stone-700 border-stone-200" },
 };
 
-const card = "bg-white border border-stone-200 rounded-3xl shadow-sm";
+const STATE_DOT = { open: "bg-indigo-500", done: "bg-emerald-500", cancelled: "bg-rose-500", approved: "bg-emerald-500" };
+
+const card = "bg-white border border-stone-200 rounded-xl shadow-sm";
 const focus = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50";
 const field = `px-3 py-2 bg-white border border-stone-300 rounded-xl text-xs sm:text-sm text-black outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20`;
 
@@ -94,6 +96,11 @@ function StatusPill({ status }: { status: string }) {
       {status}
     </span>
   );
+}
+
+function MeetingPill({ lead }: { lead: InquiryDoc }) {
+  const b = MEETING_BADGE[meetingState(lead)];
+  return <span className={`shrink-0 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider border ${b.cls}`}>{b.label}</span>;
 }
 
 function ClockIcon({ className = "w-3 h-3" }: { className?: string }) {
@@ -123,16 +130,10 @@ function StatCard({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`group relative overflow-hidden text-left p-3.5 sm:p-4 rounded-3xl shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md active:scale-[.98] ${focus} ${
-        grad ? `bg-linear-to-br ${TONE[tone].grad} text-white` : "bg-white border border-stone-200 text-stone-800"
+      className={`group relative overflow-hidden text-left p-3.5 sm:p-4 rounded-xl shadow-sm transition-colors ${focus} ${
+        grad ? `${TONE[tone].grad} text-white` : "bg-white border border-stone-200 text-stone-800"
       } ${active ? "ring-2 ring-indigo-500 ring-offset-2" : ""}`}
     >
-      <span
-        className="absolute -right-3 -top-3 text-5xl opacity-15 select-none transition-transform duration-300 group-hover:scale-110 group-hover:rotate-6"
-        aria-hidden
-      >
-        {TONE[tone].emoji}
-      </span>
       <p className={`text-[10px] sm:text-[11px] font-bold uppercase tracking-wider ${grad ? "text-white/80" : "text-stone-400"}`}>
         {label}
       </p>
@@ -144,15 +145,8 @@ function StatCard({
   );
 }
 
-function Empty({ emoji, children }: { emoji: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col items-center text-center gap-1 py-8 px-4">
-      <span className="text-3xl" aria-hidden>
-        {emoji}
-      </span>
-      <p className="text-xs sm:text-sm text-stone-500 max-w-xs">{children}</p>
-    </div>
-  );
+function Empty({ children }: { children: ReactNode }) {
+  return <p className="py-8 px-4 text-center text-xs sm:text-sm text-stone-500">{children}</p>;
 }
 
 function MeetingRow({
@@ -185,7 +179,8 @@ function MeetingRow({
             {s.note ? `“${s.note}”` : lead.serviceCategory || "—"}
           </p>
         </div>
-        <StatusPill status={lead.status} />
+        {meetingState(lead) !== "open" && <MeetingPill lead={lead} />}
+        <span className="hidden sm:inline-flex"><StatusPill status={lead.status} /></span>
       </button>
     </li>
   );
@@ -247,13 +242,18 @@ export default function SchedulePage() {
   }, []);
 
   const updateLead = async (id: string, updates: Partial<InquiryDoc>) => {
-    const res = await fetch("/api/admin/inquiries", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, updates }),
-    });
-    const json = await res.json();
-    if (!json.success) return;
+    let json;
+    try {
+      const res = await fetch("/api/admin/inquiries", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, updates }),
+      });
+      json = await res.json();
+    } catch {
+      return setError("Couldn't save. Check your connection and try again.");
+    }
+    if (!json.success) return setError(json.error || "Couldn't save the change.");
     const updated = json.inquiry as InquiryDoc;
     setLeads((p) => p.map((l) => (l._id === id ? updated : l)));
     setSelected((p) => (p?._id === id ? updated : p));
@@ -282,20 +282,27 @@ export default function SchedulePage() {
   const todayStart = startOfDay(now).getTime();
   const todayEnd = todayStart + 86400000 - 1;
 
+  // Today / Upcoming / Overdue list open meetings only; finished ones go to Records
+  const open = useMemo(() => baseFiltered.filter((l) => meetingState(l) === "open"), [baseFiltered]);
+  const records = useMemo(
+    () => baseFiltered.filter((l) => meetingState(l) !== "open").sort((a, b) => ts(b) - ts(a)),
+    [baseFiltered]
+  );
+
   const today = useMemo(
-    () => baseFiltered.filter((l) => ts(l) >= todayStart && ts(l) <= todayEnd).sort(byTime),
-    [baseFiltered, todayStart, todayEnd]
+    () => open.filter((l) => ts(l) >= todayStart && ts(l) <= todayEnd).sort(byTime),
+    [open, todayStart, todayEnd]
   );
   const upcoming = useMemo(
-    () => baseFiltered.filter((l) => ts(l) > todayEnd).sort((a, b) => ts(a) - ts(b)),
-    [baseFiltered, todayEnd]
+    () => open.filter((l) => ts(l) > todayEnd).sort((a, b) => ts(a) - ts(b)),
+    [open, todayEnd]
   );
   const overdue = useMemo(
-    () => baseFiltered.filter((l) => ts(l) < todayStart).sort((a, b) => ts(b) - ts(a)),
-    [baseFiltered, todayStart]
+    () => open.filter((l) => ts(l) < todayStart).sort((a, b) => ts(b) - ts(a)),
+    [open, todayStart]
   );
   const scoped =
-    scope === "today" ? today : scope === "upcoming" ? upcoming : scope === "overdue" ? overdue : baseFiltered;
+    scope === "today" ? today : scope === "upcoming" ? upcoming : scope === "overdue" ? overdue : scope === "records" ? records : baseFiltered;
 
   const byDay = useMemo(() => {
     const map = new Map<string, InquiryDoc[]>();
@@ -344,11 +351,12 @@ export default function SchedulePage() {
         />
       )}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-4">
         <StatCard label="Today" value={today.length} tone="indigo" active={scope === "today"} onClick={() => pickScope("today")} />
         <StatCard label="Upcoming" value={upcoming.length} tone="emerald" active={scope === "upcoming"} onClick={() => pickScope("upcoming")} />
         <StatCard label="Overdue" value={overdue.length} tone="rose" active={scope === "overdue"} onClick={() => pickScope("overdue")} />
-        <StatCard label="All Scheduled" value={baseFiltered.length} tone="stone" active={scope === "all"} onClick={() => setScope("all")} />
+        <StatCard label="Records" value={records.length} tone="stone" active={scope === "records"} onClick={() => pickScope("records")} />
+        <StatCard label="All Meetings" value={baseFiltered.length} tone="stone" active={scope === "all"} onClick={() => setScope("all")} />
       </div>
 
       {/* toolbar */}
@@ -364,14 +372,13 @@ export default function SchedulePage() {
                 tab === t ? "bg-white text-indigo-700 shadow-sm" : "text-stone-500 hover:text-stone-800"
               }`}
             >
-              {t === "calendar" ? "📅 " : "📋 "}
-              {t}
+                            {t}
             </button>
           ))}
         </div>
         <input
           className={`${field} flex-1 min-w-40`}
-          placeholder="🔍  Search client, note, assignee…"
+          placeholder="Search client, note, assignee…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -451,11 +458,12 @@ export default function SchedulePage() {
         />
       ) : (
         <div className="space-y-4">
-          {showGroup("today") && <Group title="Today" tone="indigo" items={today} onPick={setSelected} empty="No meetings today. Enjoy the calm ☕" />}
+          {showGroup("today") && <Group title="Today" tone="indigo" items={today} onPick={setSelected} empty="No meetings today." />}
           {showGroup("upcoming") && (
-            <Group title="Upcoming" tone="emerald" items={upcoming} onPick={setSelected} empty="Nothing coming up yet 🌱" />
+            <Group title="Upcoming" tone="emerald" items={upcoming} onPick={setSelected} empty="No upcoming meetings." />
           )}
-          {showGroup("overdue") && <Group title="Overdue" tone="rose" items={overdue} onPick={setSelected} empty="All caught up — nothing overdue 🎉" />}
+          {showGroup("overdue") && <Group title="Overdue" tone="rose" items={overdue} onPick={setSelected} empty="Nothing overdue." />}
+          {showGroup("records") && <Group title="Records" tone="stone" items={records} onPick={setSelected} empty="No finished or cancelled meetings yet." />}
         </div>
       )}
 
@@ -507,9 +515,7 @@ function TodaySpotlight({
   onViewAll: () => void;
 }) {
   return (
-    <section className="relative overflow-hidden rounded-3xl border border-indigo-200 bg-linear-to-br from-indigo-50 via-white to-white shadow-sm">
-      <div className="absolute -right-10 -top-10 w-40 h-40 rounded-full bg-indigo-100/70 blur-2xl pointer-events-none" />
-      <div className="absolute -left-8 -bottom-12 w-32 h-32 rounded-full bg-emerald-100/50 blur-2xl pointer-events-none" />
+    <section className="relative overflow-hidden rounded-xl border border-stone-200 bg-white shadow-sm">
       <div className="relative p-4 sm:p-5">
         <div className="flex items-center justify-between gap-3 mb-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -535,7 +541,7 @@ function TodaySpotlight({
 
         {items.length === 0 ? (
           <p className="text-xs sm:text-sm text-indigo-800/80 bg-white/70 border border-indigo-100 rounded-2xl px-4 py-3">
-            🎉 Nothing scheduled for today. Enjoy the calm.
+            Nothing scheduled for today.
           </p>
         ) : (
           <ul className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5">
@@ -545,7 +551,7 @@ function TodaySpotlight({
                 <li key={l._id}>
                   <button
                     onClick={() => onPick(l)}
-                    className={`w-full text-left rounded-2xl bg-white border border-indigo-100 hover:border-indigo-300 hover:shadow-md hover:-translate-y-0.5 transition p-3 ${focus}`}
+                    className={`w-full text-left rounded-2xl bg-white border border-indigo-100 hover:border-indigo-300 transition-colors p-3 ${focus}`}
                   >
                     <div className="flex items-center justify-between mb-2">
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[11px] font-bold">
@@ -559,7 +565,7 @@ function TodaySpotlight({
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-stone-800 truncate">{nameOf(l)}</p>
                         <p className="text-[11px] text-stone-500 truncate">
-                          {l.assignedTo ? `👤 ${l.assignedTo}` : "Unassigned"}
+                          {l.assignedTo ? l.assignedTo : "Unassigned"}
                           {s.note ? ` · ${s.note}` : ""}
                         </p>
                       </div>
@@ -676,7 +682,7 @@ function CalendarView({
                 {items.length > 0 && (
                   <div className="sm:hidden flex justify-center gap-0.5 flex-wrap">
                     {items.slice(0, 3).map((l) => (
-                      <span key={l._id} className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
+                      <span key={l._id} className={`w-1.5 h-1.5 rounded-full ${STATE_DOT[meetingState(l)]}`} />
                     ))}
                   </div>
                 )}
@@ -690,8 +696,8 @@ function CalendarView({
                         e.stopPropagation();
                         onPick(l);
                       }}
-                      title={`${fmtTime(l)} · ${nameOf(l)}`}
-                      className="text-left truncate text-[10px] px-1.5 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-100 transition-colors"
+                      title={`${fmtTime(l)} · ${nameOf(l)} · ${MEETING_BADGE[meetingState(l)].label}`}
+                      className={`text-left truncate text-[10px] px-1.5 py-0.5 rounded-md border ${MEETING_BADGE[meetingState(l)].cls} ${meetingState(l) === "cancelled" ? "line-through" : ""}`}
                     >
                       <span className="font-bold">{fmtTime(l)}</span> {nameOf(l)}
                     </button>
@@ -714,7 +720,7 @@ function CalendarView({
           <span className="text-[10px] text-stone-500 bg-white border border-stone-200 rounded-full px-2">{dayItems.length}</span>
         </div>
         {dayItems.length === 0 ? (
-          <Empty emoji="🍃">Nothing planned for this day. Tap another date to peek.</Empty>
+          <Empty>Nothing planned for this day. Tap another date to peek.</Empty>
         ) : (
           <ul className="divide-y divide-stone-100">
             {dayItems.map((l) => (
@@ -750,7 +756,7 @@ function Group({
         <span className="text-[10px] text-stone-500 bg-white border border-stone-200 rounded-full px-2">{items.length}</span>
       </div>
       {items.length === 0 ? (
-        <Empty emoji={TONE[tone].emoji}>{empty}</Empty>
+        <Empty>{empty}</Empty>
       ) : (
         <ul className="divide-y divide-stone-100">
           {items.map((l) => (

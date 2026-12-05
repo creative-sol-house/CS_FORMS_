@@ -34,6 +34,7 @@ export async function GET(req: Request) {
             $or: [
               { assignedTo: session.name },
               { createdById: session.userId },
+              { createdBy: session.name },
             ],
           };
 
