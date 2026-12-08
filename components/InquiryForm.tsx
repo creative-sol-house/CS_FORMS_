@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { InquiryData } from "@/lib/types";
+import { InquiryData, isSimpleService } from "@/lib/types";
 import Step0Service from "./steps/Step0Service";
 import Step1Client from "./steps/Step1Client";
 import Step2TypeSelector from "./steps/Step2Type";
@@ -41,17 +41,23 @@ export default function InquiryForm() {
 
   // Helper: skip step 2 for non-automation flows
   const isAutomation = data.serviceCategory === "Automation Software";
+  // Simple services (Mobile App, SEO, Hosting, Other…) only use the common
+  // steps: Service → Client → Project (all optional) → Consent.
+  const isSimple = isSimpleService(data.serviceCategory);
   const SKIP_STEP_2 = !isAutomation;
-  const totalSteps = isAutomation ? 6 : 5;
+  const totalSteps = isSimple ? 4 : isAutomation ? 6 : 5;
 
   // Convert raw step → visible step (for progress display)
-  const visibleStep = SKIP_STEP_2 && rawStep >= 3 ? rawStep - 1 : rawStep;
+  const visibleStep = isSimple
+    ? rawStep <= 1 ? rawStep : rawStep === 3 ? 2 : 3
+    : SKIP_STEP_2 && rawStep >= 3 ? rawStep - 1 : rawStep;
 
   const update = (patch: Partial<InquiryData>) =>
     setData((d) => ({ ...d, ...patch }));
 
   const next = () => {
     let candidate = rawStep + 1;
+    if (isSimple) candidate = rawStep <= 0 ? 1 : rawStep === 1 ? 3 : 5;
     // Skip slot 2 if user is not on automation
     if (SKIP_STEP_2 && candidate === 2) candidate = 3;
     setRawStep(candidate);
@@ -59,6 +65,7 @@ export default function InquiryForm() {
 
   const back = () => {
     let candidate = rawStep - 1;
+    if (isSimple) candidate = rawStep >= 5 ? 3 : rawStep >= 3 ? 1 : 0;
     if (SKIP_STEP_2 && candidate === 2) candidate = 1;
     setRawStep(candidate);
   };
@@ -185,4 +192,4 @@ export default function InquiryForm() {
       )}
     </div>
   );
-}
+}

@@ -11,7 +11,7 @@ export default function Home() {
       <div className="absolute inset-0 bg-[radial-gradient(#ffffff10_1px,transparent_1px)] [background-size:24px_24px] opacity-60 pointer-events-none" />
 
       <div className="relative w-full max-w-6xl">
-        <div className="bg-white/[0.04] backdrop-blur-xl rounded-3xl shadow-2xl border border-white/10 p-6 md:p-8 lg:p-10">
+        <div className="bg-white/[0.03] backdrop-blur-xl rounded-3xl shadow-2xl border-0 p-6 md:p-8 lg:p-10">
           <div className="grid grid-cols-1 lg:grid-cols-5 gap-8 lg:gap-12 items-center">
 
             {/* LEFT COLUMN - Big Logo + Branding */}
@@ -56,7 +56,7 @@ export default function Home() {
 
             {/* RIGHT COLUMN - Form on CREAM panel */}
             <div className="lg:col-span-3">
-              <div className="bg-linear-to-br from-amber-50 to-amber-300 rounded-2xl border border-purple-900/15 p-5 md:p-6 shadow-2xl shadow-purple-900/10">
+              <div className="bg-linear-to-br from-amber-50 via-amber-100 to-amber-200 rounded-2xl border-0 p-5 md:p-7 shadow-xl shadow-black/30">
                 <InquiryForm />
               </div>
             </div>
@@ -79,4 +79,4 @@ export default function Home() {
       </div>
     </main>
   );
-}
+}

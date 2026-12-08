@@ -6,6 +6,7 @@ import {
   LineChart, Line, BarChart, Bar, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
 } from "recharts";
+import { ALL_SERVICES } from "@/lib/types";
 
 // ── Constants ───────────────────────────────────────────────
 const COLORS = ["#4f46e5", "#0d9488", "#d97706", "#64748b", "#7c3aed", "#be185d"];
@@ -18,7 +19,7 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 const STATUSES = ["Pending", "Interested", "Call Back", "Approved", "Not Interested"] as const;
-const SERVICES = ["Automation Software", "Web Development", "Logo Design", "Digital Marketing"] as const;
+const SERVICES = ALL_SERVICES;
 
 type SourceFilter = "All" | "Created" | "Assigned" | "Both";
 type PresetKey = "all" | "today" | "week" | "month" | "lastMonth" | "custom";
@@ -783,4 +784,4 @@ function EmptyRows({ onClear }: { onClear?: () => void }) {
       )}
     </div>
   );
-}
+}

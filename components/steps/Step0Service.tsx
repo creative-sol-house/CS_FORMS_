@@ -1,5 +1,5 @@
 "use client";
-import { InquiryData, ServiceCategory } from "@/lib/types";
+import { InquiryData, ServiceCategory, isSimpleService } from "@/lib/types";
 
 type Props = {
   data: InquiryData;
@@ -55,12 +55,38 @@ const OPTIONS: {
       </svg>
     ),
   },
+  ...([
+    ["Mobile App Development", "iOS And Android Apps Tailored To Your Business", "M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"],
+    ["Software Development", "Custom Software To Streamline Your Operations", "M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"],
+    ["UI/UX Design", "Intuitive Interfaces And Digital Experiences", "M4 5a1 1 0 011-1h14a1 1 0 011 1v2a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM4 13a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H5a1 1 0 01-1-1v-6zM16 13a1 1 0 011-1h2a1 1 0 011 1v6a1 1 0 01-1 1h-2a1 1 0 01-1-1v-6z"],
+    ["Social Media Marketing", "Grow Engagement And Your Brand Online", "M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z"],
+    ["Search Engine Optimization", "Better Rankings And More Organic Traffic", "M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"],
+    ["Content Writing", "Blogs, Web Pages And Brand Copy", "M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"],
+    ["Data Entry", "Accurate And Timely Data Handling", "M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4"],
+    ["Voice Over Services", "Professional Voiceovers For Any Project", "M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"],
+    ["Virtual Assistance", "Admin Support To Save You Time", "M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z"],
+    ["Business Solutions", "Improve Processes And Drive Growth", "M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"],
+    ["Hosting", "Reliable Hosting Plans With Great Uptime", "M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"],
+    ["Other", "Something Else? Tell Us About It", "M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"],
+  ] as const).map(([value, description, d]) => ({
+    value,
+    label: value,
+    description,
+    icon: (
+      <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" d={d} />
+      </svg>
+    ),
+  })),
 ];
 
 export default function Step0Service({ data, update, next }: Props) {
   const choose = (category: ServiceCategory) => {
     const patch: Partial<InquiryData> = { serviceCategory: category };
-    if (category !== "Automation Software") {
+    if (isSimpleService(category)) {
+      // Simple services only use the common steps + a brief description
+      patch.requirementType = undefined;
+    } else if (category !== "Automation Software") {
       patch.requirementType = "Service";
     } else {
       patch.requirementType = undefined;
@@ -84,7 +110,7 @@ export default function Step0Service({ data, update, next }: Props) {
       </div>
 
       {/* Options grid — compact, fits without scroll */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+      <div className="slim-scroll grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[58vh] overflow-y-auto pr-2 -mr-2 py-0.5">
         {OPTIONS.map((opt) => {
           const active = data.serviceCategory === opt.value;
           return (
@@ -94,8 +120,8 @@ export default function Step0Service({ data, update, next }: Props) {
               onClick={() => choose(opt.value)}
               className={`group relative overflow-hidden p-3.5 rounded-xl border-2 text-left transition-all duration-300 ease-out hover:-translate-y-0.5 ${
                 active
-                  ? "border-purple-800 bg-gradient-to-br from-purple-50 to-amber-50 shadow-lg shadow-purple-900/15"
-                  : "border-purple-900/15 bg-white/80 hover:border-purple-700/50 hover:bg-white hover:shadow-lg hover:shadow-purple-900/10"
+                  ? "border-purple-800 bg-gradient-to-br from-purple-50 to-amber-50"
+                  : "border-purple-900/15 bg-white/80 hover:border-purple-700/50 hover:bg-white"
               }`}
             >
               {/* Subtle corner glow on hover */}
@@ -106,8 +132,8 @@ export default function Step0Service({ data, update, next }: Props) {
                 <div
                   className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 transition-all duration-300 ${
                     active
-                      ? "bg-purple-800 text-amber-300 shadow-md shadow-purple-900/25"
-                      : "bg-purple-800/10 text-purple-800 group-hover:bg-purple-800 group-hover:text-amber-300 group-hover:shadow-md group-hover:shadow-purple-900/20"
+                      ? "bg-purple-800 text-amber-300"
+                      : "bg-purple-800/10 text-purple-800 group-hover:bg-purple-800 group-hover:text-amber-300"
                   }`}
                 >
                   {opt.icon}
@@ -147,4 +173,4 @@ export default function Step0Service({ data, update, next }: Props) {
       
     </div>
   );
-}
+}

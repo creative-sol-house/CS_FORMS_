@@ -1,10 +1,35 @@
 export type ClientType = "Individual" | "Business";
 
-export type ServiceCategory =
-  | "Automation Software"
-  | "Web Development"
-  | "Logo Design"
-  | "Digital Marketing";
+/** Services that have their own detailed questions step. */
+export const DETAILED_SERVICES = [
+  "Automation Software",
+  "Web Development",
+  "Logo Design",
+  "Digital Marketing",
+] as const;
+
+/** Services that only use the common steps plus a brief description. */
+export const SIMPLE_SERVICES = [
+  "Mobile App Development",
+  "Software Development",
+  "UI/UX Design",
+  "Social Media Marketing",
+  "Search Engine Optimization",
+  "Content Writing",
+  "Data Entry",
+  "Voice Over Services",
+  "Virtual Assistance",
+  "Business Solutions",
+  "Hosting",
+  "Other",
+] as const;
+
+export const ALL_SERVICES = [...DETAILED_SERVICES, ...SIMPLE_SERVICES] as const;
+
+export type ServiceCategory = (typeof ALL_SERVICES)[number];
+
+export const isSimpleService = (s?: string | null) =>
+  !!s && (SIMPLE_SERVICES as readonly string[]).includes(s);
 
 export type RequirementType = "Commodity" | "Service";
 
@@ -124,6 +149,8 @@ export interface InquiryData {
   location?: string;
   jobTitle?: string;
   clientRequirements?: string;
+  /** Short paragraph used by the simple services (Mobile App, SEO, Hosting, Other…) */
+  briefDescription?: string;
   createdBy?: string;
   createdById?: string;
   companyName?: string;
@@ -276,4 +303,4 @@ export interface FollowUp {
   type: "Call" | "Meeting" | "Email" | "Other";
   loggedBy: string;
   loggedAt: string;
-}
+}

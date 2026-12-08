@@ -690,6 +690,35 @@ function LeadDataView({ lead }: { lead: any }) {
         <Row label="Region" value={regionLabel} />
       </DataSection>
 
+      {(lead.source === "form" || lead.createdById === "public-form") && lead.submissionLocation &&
+        (lead.submissionLocation.city || lead.submissionLocation.country || lead.submissionLocation.ip) && (
+        <DataSection title="Submitted From (Website)">
+          <Row
+            label="Location"
+            value={[lead.submissionLocation.city, lead.submissionLocation.region, lead.submissionLocation.country]
+              .filter(Boolean).join(", ") || "Unknown"}
+          />
+          <Row label="IP Address" value={lead.submissionLocation.ip} />
+          <Row
+            label="Coordinates"
+            value={lead.submissionLocation.latitude && lead.submissionLocation.longitude
+              ? `${lead.submissionLocation.latitude}, ${lead.submissionLocation.longitude}` : undefined}
+          />
+          <Row label="From Page" value={lead.submissionLocation.referer} />
+          <Row label="Device" value={lead.submissionLocation.userAgent} />
+          {lead.submissionLocation.latitude && lead.submissionLocation.longitude && (
+            <a
+              href={`https://www.google.com/maps?q=${encodeURIComponent(`${lead.submissionLocation.latitude},${lead.submissionLocation.longitude}`)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-block text-[12px] font-semibold text-indigo-600 hover:text-indigo-500"
+            >
+              View on map
+            </a>
+          )}
+        </DataSection>
+      )}
+
       {lead.socialLinks && lead.socialLinks.length > 0 && (
         <DataSection title="Social Links">
           <div className="flex flex-wrap gap-2">
@@ -719,6 +748,8 @@ function LeadDataView({ lead }: { lead: any }) {
       <DataSection title="Service & Project">
         <Row label="Category" value={lead.serviceCategory} />
         <Row label="Requirement Type" value={lead.requirementType} />
+        <Row label="Brief Description" value={lead.briefDescription} />
+        <Row label="Client Requirements" value={lead.clientRequirements} />
         <Row label="Project Title" value={lead.projectTitle} />
         <Row label="Project Goals" value={lead.projectGoals} />
         <Row label="Target Audience" value={lead.targetAudience || lead.targetAudienceFull} />
@@ -847,4 +878,4 @@ function formatBytes(bytes?: number) {
   let n = bytes;
   while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
   return `${n.toFixed(n < 10 && i > 0 ? 1 : 0)} ${units[i]}`;
-}
+}

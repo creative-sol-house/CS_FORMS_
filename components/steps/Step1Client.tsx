@@ -12,9 +12,9 @@ type Props = {
 const inputBase =
   "w-full px-3.5 py-2.5 text-sm rounded-xl bg-white/80 border text-purple-900 placeholder:text-purple-400 outline-none transition-all duration-200";
 const inputIdle =
-  "border-purple-900/20 hover:border-purple-700/50 focus:border-purple-800 focus:ring-4 focus:ring-purple-800/15 focus:bg-white";
+  "border-purple-900/20 hover:border-purple-700/50 focus:border-purple-800 focus:bg-white";
 const inputError =
-  "border-rose-600/60 focus:border-rose-700 focus:ring-4 focus:ring-rose-700/15";
+  "border-rose-600/60 focus:border-rose-700";
 
 export default function Step1Client({ data, update, next, back }: Props) {
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -81,7 +81,7 @@ export default function Step1Client({ data, update, next, back }: Props) {
                     onClick={() => update({ clientType: opt.value as any })}
                     className={`py-2.5 px-3 rounded-xl text-[13px] font-semibold transition-all duration-200 ${
                       active
-                        ? "bg-purple-800 text-amber-300 ring-2 ring-purple-900/30 shadow-md shadow-purple-900/20"
+                        ? "bg-purple-800 text-amber-300"
                         : "bg-white/70 text-purple-800 border border-purple-900/20 hover:border-purple-700/50 hover:bg-white"
                     }`}
                   >
@@ -145,7 +145,7 @@ export default function Step1Client({ data, update, next, back }: Props) {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 p-4 rounded-2xl bg-purple-800/5 border border-purple-900/15 animate-[fadeIn_0.3s_ease-out]">
             <Field label="Company Name" required>
               <input
-                className={`${inputBase} border-purple-900/20 hover:border-purple-700/50 focus:border-purple-800 focus:ring-4 focus:ring-purple-800/15`}
+                className={`${inputBase} border-purple-900/20 hover:border-purple-700/50 focus:border-purple-800`}
                 placeholder="Acme Inc."
                 value={data.companyName || ""}
                 onChange={(e) => update({ companyName: e.target.value })}
@@ -154,7 +154,7 @@ export default function Step1Client({ data, update, next, back }: Props) {
 
             <Field label="Role / Designation" required>
               <input
-                className={`${inputBase} border-purple-900/20 hover:border-purple-700/50 focus:border-purple-800 focus:ring-4 focus:ring-purple-800/15`}
+                className={`${inputBase} border-purple-900/20 hover:border-purple-700/50 focus:border-purple-800`}
                 placeholder="CTO, Manager, Founder"
                 value={data.designation || ""}
                 onChange={(e) => update({ designation: e.target.value })}
@@ -224,4 +224,4 @@ function Field({
       )}
     </div>
   );
-}
+}

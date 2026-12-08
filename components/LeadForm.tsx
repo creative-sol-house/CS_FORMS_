@@ -10,6 +10,7 @@ import { draftKey,
   SocialLink,
   LeadSourceName,
   ScheduledFollowUp,
+  isSimpleService,
 } from "@/lib/types";
 import FileUpload from "@/components/FileUpload";
 import IndustrySelect from "./IndustrySelect";
@@ -36,6 +37,19 @@ const SERVICES: { value: ServiceCategory; label: string; desc: string }[] = [
   { value: "Web Development",     label: "Web Development",     desc: "Websites, web apps, e-commerce" },
   { value: "Logo Design",         label: "Logo Design",         desc: "Branding, logo, visual identity" },
   { value: "Digital Marketing",   label: "Digital Marketing",   desc: "SEO, ads, social, content" },
+  // Simple services: common steps + optional project details only
+  { value: "Mobile App Development",     label: "Mobile App Development",     desc: "iOS and Android apps" },
+  { value: "Software Development",       label: "Software Development",       desc: "Custom business software" },
+  { value: "UI/UX Design",               label: "UI/UX Design",               desc: "Interfaces and user experience" },
+  { value: "Social Media Marketing",     label: "Social Media Marketing",     desc: "Campaigns and engagement" },
+  { value: "Search Engine Optimization", label: "Search Engine Optimization", desc: "Rankings and organic traffic" },
+  { value: "Content Writing",            label: "Content Writing",            desc: "Blogs, web pages, copy" },
+  { value: "Data Entry",                 label: "Data Entry",                 desc: "Accurate data handling" },
+  { value: "Voice Over Services",        label: "Voice Over Services",        desc: "Ads, videos, e-learning" },
+  { value: "Virtual Assistance",         label: "Virtual Assistance",         desc: "Admin and operations support" },
+  { value: "Business Solutions",         label: "Business Solutions",         desc: "Process and growth strategy" },
+  { value: "Hosting",                    label: "Hosting",                    desc: "Hosting plans and support" },
+  { value: "Other",                      label: "Other",                      desc: "Anything else — describe it" },
 ];
 
 const CONTACT_METHODS: CommunicationMode[] = [
@@ -473,11 +487,17 @@ export default function LeadForm({
     }
   };
 
+  // Simple services skip the attachments step (3):
+  // Service → Client → Project details (optional) → Review. Attachments move into Review.
+  const isSimple = isSimpleService(serviceCategory);
+  const totalSteps = (isSimple ? 4 : 5) - (startingService ? 1 : 0);
+  const visibleStep = (isSimple && step >= 3 ? 3 : step) + 1 - (startingService ? 1 : 0);
+  const goNext = () => setStep((s) => (isSimple && s >= 2 ? 4 : s + 1) as Step);
+  const goBack = () => setStep((s) => (isSimple && s >= 3 ? 2 : s - 1) as Step);
+
   const progress = useMemo(() => {
-    const total = startingService ? 4 : 5;
-    const done = step + 1 + (startingService ? 0 : 1);
-    return Math.round((done / total) * 100);
-  }, [step, startingService]);
+    return Math.round((Math.max(visibleStep, 1) / totalSteps) * 100);
+  }, [visibleStep, totalSteps]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6" role="dialog" aria-modal="true">
@@ -489,7 +509,7 @@ export default function LeadForm({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-widest text-indigo-200">
-                {isEdit ? "Edit Lead" : "New Lead"} · Step {step + 1} of {startingService ? 4 : 5}
+                {isEdit ? "Edit Lead" : "New Lead"} · Step {Math.max(visibleStep, 1)} of {totalSteps}
               </p>
               <h2 className="text-lg sm:text-2xl font-semibold mt-0.5 truncate">
                 {step === 0 ? "What service is this for?" : step === 1 ? "Client details" : step === 2 ? "Project details" : step === 3 ? "Extra content" : "Review & submit"}
@@ -520,7 +540,8 @@ export default function LeadForm({
           {step === 0 && <StepService value={serviceCategory} onChange={(s) => { setServiceCategory(s); setStep(1); }} />}
           {step === 1 && <StepClient data={data} set={set} errors={stepErrors} industry={industry} setIndustry={setIndustry} />}
           {step === 2 && serviceCategory && <StepServiceDetails service={serviceCategory} data={data} set={set} />}
-          {step === 3 && <StepAttachments value={attachments} onChange={setAttachments} />}
+          {(step === 3 || (step === 4 && isSimple)) && <StepAttachments value={attachments} onChange={setAttachments} />}
+          {step === 4 && isSimple && <div className="h-6" />}
           {step === 4 && (
             <StepReview
               data={data}
@@ -539,12 +560,12 @@ export default function LeadForm({
         <div className="shrink-0 border-t border-stone-200 bg-stone-50 px-4 sm:px-6 py-3 sm:py-4">
           {err && <div className="mb-3 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">{err}</div>}
           <div className="flex items-center justify-between gap-2">
-            <button onClick={() => { if (step === 0) onClose(); else setStep((s) => (s - 1) as Step); }} className="px-3 sm:px-4 py-2 text-sm font-semibold text-stone-700 hover:text-stone-900 rounded-lg hover:bg-stone-200/60 transition-colors">
+            <button onClick={() => { if (step === 0) onClose(); else goBack(); }} className="px-3 sm:px-4 py-2 text-sm font-semibold text-stone-700 hover:text-stone-900 rounded-lg hover:bg-stone-200/60 transition-colors">
               {step === 0 ? "Cancel" : "← Back"}
             </button>
             <div className="flex items-center gap-2">
               {step < 4 && (
-                <button onClick={() => setStep((s) => (s + 1) as Step)} disabled={step === 1 && !canAdvance} className="px-4 sm:px-5 py-2.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                <button onClick={goNext} disabled={step === 1 && !canAdvance} className="px-4 sm:px-5 py-2.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
                   Continue →
                 </button>
               )}
@@ -664,7 +685,34 @@ function StepServiceDetails({ service, data, set }: any) {
   if (service === "Web Development")     return <WebDevFields data={data} set={set} />;
   if (service === "Logo Design")         return <LogoFields data={data} set={set} />;
   if (service === "Digital Marketing")   return <MarketingFields data={data} set={set} />;
+  if (isSimpleService(service))          return <SimpleProjectFields data={data} set={set} />;
   return null;
+}
+
+/** Project details for the simple services (Mobile App, SEO, Hosting, Other…) */
+function SimpleProjectFields({ data, set }: any) {
+  return (
+    <div className="space-y-4">
+      <SectionHeader title="Project details" subtitle="Help us understand the client's vision." />
+      <Field label="Project title">
+        <TextInput value={data.projectTitle || ""} onChange={(v: string) => set("projectTitle", v)} placeholder="e.g. Company mobile app" />
+      </Field>
+      <Field label="Project goals">
+        <TextArea value={data.projectGoals || ""} onChange={(v: string) => set("projectGoals", v)} placeholder="What does the client want to achieve with this project?" />
+      </Field>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <Field label="Number Of Users">
+          <TextInput value={data.targetAudience || ""} onChange={(v: string) => set("targetAudience", v.replace(/[^0-9]/g, ""))} placeholder="Enter number of users" />
+        </Field>
+        <Field label="Existing website">
+          <TextInput value={data.existingWebsite || ""} onChange={(v: string) => set("existingWebsite", v)} placeholder="https://…" />
+        </Field>
+      </div>
+      <Field label="Additional notes">
+        <TextArea value={data.additionalNotes || ""} onChange={(v: string) => set("additionalNotes", v)} placeholder="Anything else the team should know?" />
+      </Field>
+    </div>
+  );
 }
 
 function toDatetimeLocal(iso?: string) {
@@ -1397,4 +1445,4 @@ function Summary({ label, value, highlight }: any) {
       <dd className={`mt-0.5 ${highlight ? "font-semibold text-indigo-700" : "text-stone-800"}`}>{value}</dd>
     </div>
   );
-}
+}

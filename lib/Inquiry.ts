@@ -6,6 +6,7 @@ import {
   FollowUp,
   LeadAttachment,
   LeadSourceName,
+  ALL_SERVICES,
 } from "./types";
 
 export interface IInquiry extends Omit<InquiryData, "scheduledFollowUp">, Document {
@@ -85,7 +86,7 @@ const InquirySchema = new Schema<IInquiry>(
   {
     serviceCategory: {
       type: String,
-      enum: ["Automation Software", "Web Development", "Logo Design", "Digital Marketing"],
+      enum: [...ALL_SERVICES],
     },
     fullName: { type: String, trim: true },
     email: { type: String, trim: true, lowercase: true },
@@ -109,6 +110,7 @@ const InquirySchema = new Schema<IInquiry>(
     location: { type: String, trim: true },
     jobTitle: { type: String, trim: true },
     clientRequirements: { type: String, trim: true },
+    briefDescription: { type: String, trim: true },
     createdBy: { type: String, trim: true },
     createdById: { type: String, trim: true },
 
@@ -261,4 +263,4 @@ if (process.env.NODE_ENV !== "production") {
 const Inquiry: Model<IInquiry> =
   mongoose.models.Inquiry || mongoose.model<IInquiry>("Inquiry", InquirySchema);
 
-export default Inquiry;
+export default Inquiry;

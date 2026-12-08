@@ -24,7 +24,7 @@ const StatusChart = dynamic(() => import("@/components/dashboard-charts").then((
 
 /* ───────────────────────── constants ───────────────────────── */
 
-type ServiceFilter = "All" | "Automation Software" | "Web Development" | "Logo Design" | "Digital Marketing";
+type ServiceFilter = "All" | ServiceCategory;
 type Region = "All" | "Local" | "International";
 
 const SERVICE_TABS: { value: ServiceFilter; label: string; short: string }[] = [
@@ -33,6 +33,18 @@ const SERVICE_TABS: { value: ServiceFilter; label: string; short: string }[] = [
   { value: "Web Development", label: "Web Dev", short: "Web" },
   { value: "Logo Design", label: "Logo", short: "Logo" },
   { value: "Digital Marketing", label: "Marketing", short: "Mktg" },
+  { value: "Mobile App Development", label: "Mobile App", short: "App" },
+  { value: "Software Development", label: "Software", short: "Soft" },
+  { value: "UI/UX Design", label: "UI/UX", short: "UI/UX" },
+  { value: "Social Media Marketing", label: "Social Media", short: "SMM" },
+  { value: "Search Engine Optimization", label: "SEO", short: "SEO" },
+  { value: "Content Writing", label: "Content", short: "Content" },
+  { value: "Data Entry", label: "Data Entry", short: "Data" },
+  { value: "Voice Over Services", label: "Voice Over", short: "Voice" },
+  { value: "Virtual Assistance", label: "Virtual Assistant", short: "VA" },
+  { value: "Business Solutions", label: "Business Solutions", short: "Biz" },
+  { value: "Hosting", label: "Hosting", short: "Host" },
+  { value: "Other", label: "Other", short: "Other" },
 ];
 
 const STATUSES = ["Select", "Reached Out", "Pending", "Interested", "Call Back", "Approved", "Not Interested"] as const;
@@ -1008,4 +1020,4 @@ export default function AdminClient() {
       )}
     </div>
   );
-}
+}

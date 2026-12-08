@@ -1,6 +1,6 @@
 "use client";
 import { useState, useMemo, useEffect } from "react";
-import { InquiryDoc } from "@/lib/types";
+import { InquiryDoc, ALL_SERVICES } from "@/lib/types";
 import {
   LineChart, Line, BarChart, Bar, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -13,7 +13,7 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 const STATUSES = ["Pending", "Interested", "Call Back", "Approved", "Not Interested"] as const;
-const SERVICES = ["Automation Software", "Web Development", "Logo Design", "Digital Marketing"] as const;
+const SERVICES = ALL_SERVICES;
 
 type SourceFilter = "All" | "Created" | "Assigned" | "Both";
 type PresetKey = "all" | "today" | "week" | "month" | "lastMonth" | "custom";
@@ -616,4 +616,4 @@ function Pill({ status }: { status: string }) {
 
 function Empty() {
   return <div className="h-full flex items-center justify-center text-[11px] text-black/40">No data</div>;
-}
+}

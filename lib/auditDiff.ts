@@ -25,6 +25,7 @@ export const EDITABLE_FIELDS: Record<string, string> = {
   projectGoals: "Project Goals",
   targetAudience: "Target Audience",
   additionalNotes: "Additional Notes",
+  briefDescription: "Brief Description",
   timeline: "Timeline",
   launchDate: "Launch Date",
   preferredContactMethod: "Preferred Contact Method",
@@ -150,4 +151,4 @@ export function diffAttachments(
   if (added.length) parts.push(`+${added.length} added`);
   if (removed.length) parts.push(`-${removed.length} removed`);
   return `Files: ${parts.join(", ")}`;
-}
+}

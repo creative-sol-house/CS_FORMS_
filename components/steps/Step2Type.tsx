@@ -38,7 +38,7 @@ export default function Step2TypeSelector({ data, update, next, back }: Props) {
           onClick={() => choose("Commodity")}
           className={`p-6 rounded-2xl border-2 text-left transition-all duration-200 ${
             data.requirementType === "Commodity"
-              ? "border-purple-700 bg-purple-50 shadow-md shadow-purple-900/10"
+              ? "border-purple-700 bg-purple-50"
               : "border-purple-900/15 bg-white/70 hover:border-purple-700/40 hover:bg-white"
           }`}
         >
@@ -58,7 +58,7 @@ export default function Step2TypeSelector({ data, update, next, back }: Props) {
           onClick={() => choose("Service")}
           className={`p-6 rounded-2xl border-2 text-left transition-all duration-200 ${
             data.requirementType === "Service"
-              ? "border-purple-700 bg-purple-50 shadow-md shadow-purple-900/10"
+              ? "border-purple-700 bg-purple-50"
               : "border-purple-900/15 bg-white/70 hover:border-purple-700/40 hover:bg-white"
           }`}
         >
