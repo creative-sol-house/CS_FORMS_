@@ -90,9 +90,10 @@ export async function sendToUsers(
 
 /* ---------- Rule helpers: one per row of your table ---------- */
 
-type LeadLike = { _id: any; fullName?: string; companyName?: string; createdBy?: string; createdById?: string; assignedTo?: string };
+type LeadLike = { _id: any; fullName?: string; companyName?: string; createdBy?: string; createdById?: string; assignedTo?: string; status?: string };
 const leadName = (l: LeadLike) => l.fullName || l.companyName || "a lead";
-const leadUrl = (l: LeadLike) => `/sol-ad-dash?tab=dashboard&lead=${l._id}`;
+// Fresh leads ("Select") live on their own tab, not the dashboard
+const leadUrl = (l: LeadLike) => `/sol-ad-dash?tab=${l.status === "Select" ? "fresh-leads" : "dashboard"}&lead=${l._id}`;
 
 export async function notifyLeadCreated(lead: LeadLike, actorId: string, actorName: string, fromWebsite = false) {
   await sendToUsers(await adminIds(), actorId, {
@@ -122,6 +123,17 @@ export async function notifyStakeholders(lead: LeadLike, actorId: string, payloa
   await sendToUsers([lead.createdById, lead.createdBy, lead.assignedTo, ...(await adminIds())], actorId, payload);
 }
 
+/** One push for a batch of leads the admin assigned at once. */
+export async function notifyBulkAssigned(count: number, newAssignee: string, actorId: string, actorName: string) {
+  if (!count || !newAssignee) return;
+  await sendToUsers([newAssignee], actorId, {
+    title: count === 1 ? "Lead assigned to you" : `${count} leads assigned to you`,
+    body: `${actorName} assigned ${count === 1 ? "a fresh lead" : `${count} fresh leads`} to you`,
+    url: "/sol-ad-dash?tab=fresh-leads",
+    tag: "bulk-assign",
+  });
+}
+
 export async function notifyAssigned(lead: LeadLike, newAssignee: string, oldAssignee: string | undefined, actorId: string, actorName: string) {
   await sendToUsers([newAssignee], actorId, {
     title: "Lead assigned to you",
@@ -137,4 +149,4 @@ export async function notifyAssigned(lead: LeadLike, newAssignee: string, oldAss
       url: leadUrl(lead),
     });
   }
-}
+}

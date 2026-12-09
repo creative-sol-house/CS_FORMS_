@@ -6,6 +6,7 @@ import User from "@/lib/User";
 import { verifySession } from "@/lib/auth";
 import {
   notifyAssigned,
+  notifyBulkAssigned,
   notifyLeadCreated,
   notifyStakeholders,
   notifyStatusChanged,
@@ -540,6 +541,60 @@ export async function PATCH(req: Request) {
     }
 
     // ─────────────────────────────────────────────────────────
+    // BULK ASSIGN (admin only): give several leads to one person,
+    // or pass assignedTo "" to unassign them.
+    // ─────────────────────────────────────────────────────────
+    if (id === "__bulk_assign__") {
+      if (session.role !== "admin")
+        return NextResponse.json(
+          { success: false, error: "Only an admin can assign leads" },
+          { status: 403 }
+        );
+
+      const ids: string[] = Array.isArray(updates?.ids)
+        ? updates.ids.filter((v: any) => typeof v === "string").slice(0, 500)
+        : [];
+      const assignee = String(updates?.assignedTo ?? "").trim();
+      if (!ids.length)
+        return NextResponse.json(
+          { success: false, error: "Pick at least one lead" },
+          { status: 400 }
+        );
+
+      if (assignee) {
+        const exists = await User.exists({ name: assignee });
+        if (!exists)
+          return NextResponse.json(
+            { success: false, error: `No user named "${assignee}"` },
+            { status: 400 }
+          );
+      }
+
+      // Only touch leads whose assignee actually changes
+      const res = await Inquiry.updateMany(
+        { _id: { $in: ids }, assignedTo: { $ne: assignee } },
+        {
+          $set: { assignedTo: assignee },
+          $push: {
+            auditLogs: {
+              action: "Update",
+              details: assignee ? `Assigned To: → "${assignee}"` : "Assigned To: cleared (unassigned)",
+              performedBy: session.name,
+              timestamp: new Date(),
+            },
+          },
+        }
+      );
+
+      const changed = res.modifiedCount || 0;
+      if (assignee && changed > 0) {
+        after(() => notifyBulkAssigned(changed, assignee, session.userId, session.name));
+      }
+
+      return NextResponse.json({ success: true, updated: changed });
+    }
+
+    // ─────────────────────────────────────────────────────────
     // SINGLE-LEAD PATCH
     // ─────────────────────────────────────────────────────────
     const inquiry = await Inquiry.findById(id);
@@ -566,6 +621,27 @@ export async function PATCH(req: Request) {
           { success: false, error: "Forbidden" },
           { status: 403 }
         );
+      }
+    }
+
+    // ── ASSIGNMENT: only an admin can (re)assign a lead
+    if (updates.assignedTo !== undefined) {
+      const nextAssignee = String(updates.assignedTo || "").trim();
+      if (nextAssignee === (inquiry.assignedTo || "")) {
+        delete updates.assignedTo; // unchanged (e.g. the edit form sends the whole lead)
+      } else if (session.role !== "admin") {
+        return NextResponse.json(
+          { success: false, error: "Only an admin can assign leads" },
+          { status: 403 }
+        );
+      } else {
+        if (nextAssignee && !(await User.exists({ name: nextAssignee }))) {
+          return NextResponse.json(
+            { success: false, error: `No user named "${nextAssignee}"` },
+            { status: 400 }
+          );
+        }
+        updates.assignedTo = nextAssignee;
       }
     }
 
@@ -952,27 +1028,22 @@ export async function PATCH(req: Request) {
       console.error("GlobalIndustry sync (PATCH) failed:", e);
     }
 
-    // ── Assignment email
-    if (
-      updates.assignedTo !== undefined &&
-      updates.assignedTo !== inquiry.assignedTo &&
-      updates.assignedTo
-    ) {
-      try {
-        const assignedUser = await User.findOne({
-          username: updates.assignedTo,
-        }).lean();
-        if (assignedUser?.email) {
-          const tpl = leadAssignedEmail(assignedUser.name, updated as any);
-          await sendMail({
-            to: assignedUser.email,
-            subject: tpl.subject,
-            html: tpl.html,
-          });
+    // ── Assignment email (after the response, so the admin isn't kept waiting)
+    if (updatedAssignee && updatedAssignee !== (previousAssignee || "")) {
+      const leadDoc = updated as any;
+      after(async () => {
+        try {
+          const assignedUser = await User.findOne({ name: updatedAssignee })
+            .select("name email")
+            .lean();
+          if (assignedUser?.email) {
+            const tpl = leadAssignedEmail(assignedUser.name, leadDoc);
+            await sendMail({ to: assignedUser.email, subject: tpl.subject, html: tpl.html });
+          }
+        } catch (mailErr) {
+          console.error("Assign email failed:", mailErr);
         }
-      } catch (mailErr) {
-        console.error("Assign email failed:", mailErr);
-      }
+      });
     }
 
     return NextResponse.json({ success: true, inquiry: updated });
@@ -1046,4 +1117,4 @@ export async function DELETE(req: Request) {
       { status: 500 }
     );
   }
-}
+}

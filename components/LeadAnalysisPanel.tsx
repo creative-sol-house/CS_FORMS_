@@ -1,36 +1,25 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
 } from "recharts";
+import {
+  STATUS_ORDER, STATUS_COLOR, STATUS_PILL, PRESETS, Preset, presetRange, bounds, buckets,
+  pct, relTime, fmtDays, tally, isOpen, statusLabel, DAY,
+} from "@/lib/analytics";
 
-const STATUS_STYLES: Record<string, string> = {
-  Approved: "bg-emerald-100 text-emerald-800 border-emerald-200",
-  "Not Interested": "bg-rose-100 text-rose-800 border-rose-200",
-  Interested: "bg-indigo-100 text-indigo-800 border-indigo-200",
-  "Call Back": "bg-amber-100 text-amber-800 border-amber-200",
-  Pending: "bg-stone-200 text-stone-800 border-stone-300",
-};
-
-function todayISO() {
-  const d = new Date();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${m}-${day}`;
-}
-function daysAgoISO(n: number) {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${m}-${day}`;
-}
+const STATUS_STYLES = STATUS_PILL;
+const INK = "#78716c";
+const GRID = "#e7e5e4";
+const tipStyle = { borderRadius: 8, border: "1px solid #e7e5e4", fontSize: 12, boxShadow: "0 4px 12px rgba(0,0,0,.06)" };
 
 const ACTION_META: Record<string, { color: string; icon: string; ring: string }> = {
   Created:     { color: "text-emerald-700", icon: "✨", ring: "ring-emerald-200 bg-emerald-50" },
   Update:      { color: "text-indigo-700",  icon: "⚙️", ring: "ring-indigo-200 bg-indigo-50" },
   Note:        { color: "text-amber-700",   icon: "📝", ring: "ring-amber-200 bg-amber-50" },
   Attachments: { color: "text-purple-700",  icon: "📎", ring: "ring-purple-200 bg-purple-50" },
+  Schedule:    { color: "text-sky-700",     icon: "📅", ring: "ring-sky-200 bg-sky-50" },
+  Industry:    { color: "text-teal-700",    icon: "🏷️", ring: "ring-teal-200 bg-teal-50" },
   Call:        { color: "text-blue-700",    icon: "📞", ring: "ring-blue-200 bg-blue-50" },
   Meeting:     { color: "text-fuchsia-700", icon: "🤝", ring: "ring-fuchsia-200 bg-fuchsia-50" },
   Delete:      { color: "text-rose-700",    icon: "🗑️", ring: "ring-rose-200 bg-rose-50" },
@@ -45,6 +34,26 @@ function getLeadDisplayTitle(lead: any): string {
   return lead.fullName || "Unnamed Lead";
 }
 
+/** Funnel stages, by how far a lead's current status has got. */
+const STAGES = [
+  { key: "all", label: "All leads", hint: "Created in range" },
+  { key: "touched", label: "Worked", hint: "Moved past Fresh" },
+  { key: "engaged", label: "Engaged", hint: "Interested, Pending or Call Back" },
+  { key: "won", label: "Approved", hint: "Won" },
+] as const;
+const stageOf = (s?: string) =>
+  s === "Approved" ? 3 : ["Interested", "Pending", "Call Back"].includes(s || "") ? 2 : s && s !== "Select" ? 1 : 0;
+
+const AGE_BUCKETS = [
+  { label: "Under 2 days", max: 2 },
+  { label: "2–7 days", max: 7 },
+  { label: "1–4 weeks", max: 30 },
+  { label: "Over a month", max: Infinity },
+];
+
+type Filters = { service: string; source: string; assignee: string; status: string };
+const NO_FILTERS: Filters = { service: "", source: "", assignee: "", status: "" };
+
 export default function LeadAnalysisPanel({
   onUpdateLead,
 }: {
@@ -52,57 +61,190 @@ export default function LeadAnalysisPanel({
 }) {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [fetchingLead, setFetchingLead] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
-  const [from, setFrom] = useState(daysAgoISO(30));
-  const [to, setTo] = useState(todayISO());
-  const [industryFilter, setIndustryFilter] = useState(""); // ✅ NEW
+  const [preset, setPreset] = useState<Preset>("30d");
+  const [from, setFrom] = useState(presetRange("30d").from);
+  const [to, setTo] = useState(presetRange("30d").to);
+  const [industryFilter, setIndustryFilter] = useState("");
+  const [f, setF] = useState<Filters>(NO_FILTERS);
   const [query, setQuery] = useState("");
+  const [listScope, setListScope] = useState<"new" | "active">("new");
   const [selectedLead, setSelectedLead] = useState<any>(null);
 
-  // ✅ NEW: Fetch from API whenever dates OR industry change
+  // Dates and industry are filtered on the server; everything else in the browser
   useEffect(() => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 30_000);
     setLoading(true);
+    setError("");
     const params = new URLSearchParams();
     if (from) params.set("from", from);
     if (to) params.set("to", to);
     if (industryFilter) params.set("industry", industryFilter);
-    
-    fetch(`/api/admin/lead-analysis?${params.toString()}`)
+    fetch(`/api/admin/lead-analysis?${params.toString()}`, { cache: "no-store", signal: ctrl.signal })
       .then((r) => r.json())
       .then((json) => {
         if (json.success) setData(json.data);
-        setLoading(false);
+        else setError(json.error || "Could not load the report");
       })
-      .catch(() => setLoading(false));
-  }, [from, to, industryFilter]);
+      .catch((e) => { if (e?.name !== "AbortError" || !ctrl.signal.reason) setError("Could not load the report. Check your connection."); })
+      .finally(() => { clearTimeout(timer); setLoading(false); });
+    return () => { clearTimeout(timer); ctrl.abort(); };
+  }, [from, to, industryFilter, reloadKey]);
 
-  // ✅ NEW: Extract unique industries from the loaded leads for the dropdown
-  const industryOptions = useMemo(() => {
-    if (!data?.leads) return [];
-    const set = new Set<string>();
-    data.leads.forEach((l: any) => {
-      if (l.industry && l.industry.trim()) set.add(l.industry.trim());
-    });
-    return Array.from(set).sort();
+  const pickPreset = (p: Preset) => {
+    setPreset(p);
+    const r = presetRange(p);
+    setFrom(r.from);
+    setTo(r.to);
+  };
+
+  const { has } = useMemo(() => bounds(from, to), [from, to]);
+
+  const options = useMemo(() => {
+    const leads: any[] = data?.leads || [];
+    const uniq = (fn: (l: any) => string | undefined) =>
+      Array.from(new Set(leads.map(fn).filter((v): v is string => !!v && !!v.trim()))).sort();
+    return {
+      industries: (data?.industries as string[]) || uniq((l) => l.industry),
+      services: uniq((l) => l.serviceCategory),
+      sources: uniq((l) => l.sourceName),
+      assignees: uniq((l) => l.assignedTo),
+    };
   }, [data]);
 
+  // Leads after the browser-side filters
+  const scoped = useMemo(() => {
+    const leads: any[] = data?.leads || [];
+    return leads.filter((l) =>
+      (!f.service || l.serviceCategory === f.service) &&
+      (!f.source || l.sourceName === f.source) &&
+      (!f.assignee || (f.assignee === "__none__" ? !l.assignedTo : l.assignedTo === f.assignee)) &&
+      (!f.status || (l.status || "Select") === f.status));
+  }, [data, f]);
+
+  // Leads created in the range drive the counts; the rest only had activity in it
+  const fresh = useMemo(() => scoped.filter((l) => has(l.createdAt)), [scoped, has]);
+
+  const m = useMemo(() => {
+    const now = Date.now();
+    const count = (s: string) => fresh.filter((l) => (l.status || "Select") === s).length;
+    const approved = count("Approved");
+    const lost = count("Not Interested");
+    const touchTimes = fresh
+      .map((l) => (l.firstTouchAt ? (new Date(l.firstTouchAt).getTime() - new Date(l.createdAt).getTime()) / DAY : null))
+      .filter((v): v is number => v !== null && v >= 0);
+    const winTimes = fresh
+      .map((l) => (l.approvedAt ? (new Date(l.approvedAt).getTime() - new Date(l.createdAt).getTime()) / DAY : null))
+      .filter((v): v is number => v !== null && v >= 0);
+    const avg = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+    const median = (a: number[]) => {
+      if (!a.length) return null;
+      const s = [...a].sort((x, y) => x - y);
+      return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+    };
+
+    const openMeet = scoped.filter((l) => l.scheduledFollowUp?.date && !["completed", "cancelled"].includes(l.scheduledFollowUp.status) && l.status !== "Approved");
+    const upcoming = openMeet.filter((l) => new Date(l.scheduledFollowUp.date).getTime() >= now);
+    const overdue = openMeet.filter((l) => new Date(l.scheduledFollowUp.date).getTime() < now);
+
+    const openLeads = scoped.filter((l) => isOpen(l.status));
+    const ages = AGE_BUCKETS.map((b) => ({ ...b, count: 0 }));
+    openLeads.forEach((l) => {
+      const d = (now - new Date(l.createdAt).getTime()) / DAY;
+      const i = AGE_BUCKETS.findIndex((b) => d < b.max);
+      ages[i].count++;
+    });
+
+    const funnel = STAGES.map((st, i) => ({ ...st, count: fresh.filter((l) => stageOf(l.status) >= i).length }));
+
+    let actions = 0;
+    const actionMix: Record<string, number> = {};
+    const feed: any[] = [];
+    scoped.forEach((l) => (l.auditLogs || []).forEach((a: any) => {
+      if (!has(a.timestamp)) return;
+      actions++;
+      actionMix[a.action || "Other"] = (actionMix[a.action || "Other"] || 0) + 1;
+      feed.push({ ...a, lead: l });
+    }));
+    feed.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+
+    const perf = (key: (l: any) => string | undefined) => {
+      const map = new Map<string, { name: string; leads: number; approved: number; lost: number; open: number }>();
+      fresh.forEach((l) => {
+        const k = (key(l) || "").trim() || "Not set";
+        const r = map.get(k) || { name: k, leads: 0, approved: 0, lost: 0, open: 0 };
+        r.leads++;
+        if (l.status === "Approved") r.approved++;
+        else if (l.status === "Not Interested") r.lost++;
+        else r.open++;
+        map.set(k, r);
+      });
+      return [...map.values()].sort((a, b) => b.leads - a.leads);
+    };
+
+    return {
+      total: fresh.length,
+      approved, lost,
+      conversion: pct(approved, fresh.length),
+      winRate: pct(approved, approved + lost),
+      freshWaiting: scoped.filter((l) => (l.status || "Select") === "Select").length,
+      unassigned: openLeads.filter((l) => !l.assignedTo).length,
+      firstTouch: median(touchTimes),
+      notTouched: fresh.filter((l) => !l.firstTouchAt).length,
+      timeToWin: avg(winTimes),
+      upcoming: upcoming.length,
+      overdue: overdue.length,
+      overdueLeads: overdue,
+      openCount: openLeads.length,
+      ages,
+      funnel,
+      actions,
+      actionMix: Object.entries(actionMix).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
+      feed: feed.slice(0, 40),
+      statuses: STATUS_ORDER.map((s) => ({ key: s, name: statusLabel(s), count: count(s) })).filter((r) => r.count > 0),
+      byService: perf((l) => l.serviceCategory),
+      bySource: perf((l) => l.sourceName),
+      byOwner: perf((l) => l.assignedTo || "Unassigned"),
+      industries: tally(fresh, (l) => l.industry, 8),
+      region: tally(fresh, (l) => l.clientRegion || (l.isInternationalClient ? "International" : "Local"), 3),
+      clientType: tally(fresh, (l) => l.clientType, 3),
+      countries: tally(fresh, (l) => l.country, 6),
+    };
+  }, [fresh, scoped, has]);
+
+  const trend = useMemo(() => {
+    const b = buckets(from, to, fresh.map((l) => l.createdAt));
+    const map = new Map(b.keys.map((k) => [k, { Leads: 0, Approved: 0, Lost: 0 }]));
+    fresh.forEach((l) => {
+      const row = map.get(b.keyOf(new Date(l.createdAt)));
+      if (!row) return;
+      row.Leads++;
+      if (l.status === "Approved") row.Approved++;
+      if (l.status === "Not Interested") row.Lost++;
+    });
+    return { grain: b.grain, data: b.keys.map((k) => ({ label: b.label(k), ...map.get(k)! })) };
+  }, [fresh, from, to]);
+
+  const listLeads = listScope === "new" ? fresh : scoped;
   const filteredLeads = useMemo(() => {
-    if (!data?.leads) return [];
     const q = query.trim().toLowerCase();
-    if (!q) return data.leads;
-    return data.leads.filter((l: any) => {
-      const hay = [l.fullName, l.email, l.phone, l.companyName, l.serviceCategory, l.industry, l.status, l.consultantName, l.assignedTo]
+    if (!q) return listLeads;
+    return listLeads.filter((l: any) => {
+      const hay = [l.fullName, l.email, l.phone, l.companyName, l.serviceCategory, l.industry, l.status, l.consultantName, l.assignedTo, l.sourceName]
         .filter(Boolean).join(" ").toLowerCase();
       return hay.includes(q);
     });
-  }, [data, query]);
+  }, [listLeads, query]);
 
   const handleEditLead = async (lead: any) => {
     if (!onUpdateLead) return;
     setFetchingLead(true);
     try {
-      const res = await fetch(`/api/admin/inquiries?focus=${lead._id}`);
+      const res = await fetch(`/api/admin/inquiries?focus=${lead._id}`, { signal: AbortSignal.timeout(15_000) });
       const json = await res.json();
       if (json.success && json.inquiries?.length > 0) {
         onUpdateLead(json.inquiries[0]);
@@ -114,139 +256,263 @@ export default function LeadAnalysisPanel({
     }
   };
 
-  if (loading) return <div className="p-10 text-center text-stone-500">Loading report...</div>;
-  if (!data) return <div className="p-10 text-center text-rose-500">Failed to load report.</div>;
+  const activeFilters = Object.values(f).filter(Boolean).length + (industryFilter ? 1 : 0);
+  const setFilter = (k: keyof Filters, v: string) => setF((p) => ({ ...p, [k]: v }));
+
+  if (loading && !data)
+    return (
+      <div className="space-y-4">
+        <div className="h-32 animate-pulse rounded-2xl bg-stone-100" />
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="h-24 animate-pulse rounded-2xl bg-stone-100" />)}</div>
+        <div className="h-72 animate-pulse rounded-2xl bg-stone-100" />
+      </div>
+    );
+  if (!data)
+    return (
+      <div className="rounded-2xl border border-rose-200 bg-rose-50 p-8 text-center">
+        <p className="text-sm font-semibold text-rose-800">{error || "Failed to load report."}</p>
+        <button onClick={() => setReloadKey((k) => k + 1)} className="mt-3 rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700">Try again</button>
+      </div>
+    );
+
+  const funnelMax = Math.max(m.funnel[0].count, 1);
 
   return (
-    <div className="space-y-4 sm:space-y-6 animate-in fade-in">
-      {/* ─── DATE FILTER ─── */}
-      <div className="bg-white rounded-2xl border border-stone-200 shadow-sm p-3 sm:p-4 space-y-3">
-        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-          <label className="flex flex-col gap-1">
-            <span className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">From</span>
-            <input
-              type="date"
-              value={from}
-              max={to}
-              onChange={(e) => setFrom(e.target.value)}
-              className="px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
-            />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">To</span>
-            <input
-              type="date"
-              value={to}
-              min={from}
-              onChange={(e) => setTo(e.target.value)}
-              className="px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
-            />
-          </label>
-          {/* ✅ NEW: Industry Filter */}
-          <label className="flex flex-col gap-1 col-span-2 lg:col-span-1">
-            <span className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">Industry</span>
-            <select
-              value={industryFilter}
-              onChange={(e) => setIndustryFilter(e.target.value)}
-              className="px-3 py-2 text-sm border border-stone-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
-            >
-              <option value="">All Industries</option>
-              {industryOptions.map((ind) => <option key={ind} value={ind}>{ind}</option>)}
-            </select>
-          </label>
-        </div>
-
-        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-          {[
-            { label: "7d", fn: () => { setFrom(daysAgoISO(7)); setTo(todayISO()); } },
-            { label: "30d", fn: () => { setFrom(daysAgoISO(30)); setTo(todayISO()); } },
-            { label: "90d", fn: () => { setFrom(daysAgoISO(90)); setTo(todayISO()); } },
-            { label: "All", fn: () => { setFrom(""); setTo(""); } },
-          ].map((p) => (
+    <div className={`space-y-4 sm:space-y-5 text-black transition-opacity ${loading ? "opacity-60" : ""}`}>
+      {/* ─── FILTERS ─── */}
+      <div className="rounded-2xl border border-stone-200 bg-white p-3 shadow-sm sm:p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {PRESETS.map(([k, label]) => (
             <button
-              key={p.label}
-              onClick={p.fn}
-              className="shrink-0 px-3 py-1.5 text-xs font-semibold text-stone-700 bg-stone-100 active:bg-stone-200 hover:bg-stone-200 rounded-lg transition-colors"
+              key={k}
+              onClick={() => pickPreset(k)}
+              className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                preset === k ? "bg-stone-900 text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200"
+              }`}
             >
-              Last {p.label === "All" ? "—" : p.label}
+              {label}
             </button>
           ))}
+          <div className="ml-auto flex items-center gap-2">
+            {activeFilters > 0 && (
+              <button onClick={() => { setF(NO_FILTERS); setIndustryFilter(""); }} className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-indigo-600 hover:bg-indigo-50">
+                Clear filters ({activeFilters})
+              </button>
+            )}
+            <button
+              onClick={() => setReloadKey((k) => k + 1)}
+              disabled={loading}
+              className="rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-60"
+            >
+              {loading ? "Refreshing…" : "Refresh"}
+            </button>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-7">
+          <FieldBox label="From">
+            <input type="date" value={from} max={to || undefined} onChange={(e) => { setFrom(e.target.value); setPreset("custom"); }} className={inputCls} />
+          </FieldBox>
+          <FieldBox label="To">
+            <input type="date" value={to} min={from || undefined} onChange={(e) => { setTo(e.target.value); setPreset("custom"); }} className={inputCls} />
+          </FieldBox>
+          <FieldBox label="Industry">
+            <select value={industryFilter} onChange={(e) => setIndustryFilter(e.target.value)} className={inputCls}>
+              <option value="">All industries</option>
+              {options.industries.map((v) => <option key={v}>{v}</option>)}
+            </select>
+          </FieldBox>
+          <FieldBox label="Service">
+            <select value={f.service} onChange={(e) => setFilter("service", e.target.value)} className={inputCls}>
+              <option value="">All services</option>
+              {options.services.map((v) => <option key={v}>{v}</option>)}
+            </select>
+          </FieldBox>
+          <FieldBox label="Source">
+            <select value={f.source} onChange={(e) => setFilter("source", e.target.value)} className={inputCls}>
+              <option value="">All sources</option>
+              {options.sources.map((v) => <option key={v}>{v}</option>)}
+            </select>
+          </FieldBox>
+          <FieldBox label="Assigned to">
+            <select value={f.assignee} onChange={(e) => setFilter("assignee", e.target.value)} className={inputCls}>
+              <option value="">Anyone</option>
+              <option value="__none__">Unassigned</option>
+              {options.assignees.map((v) => <option key={v}>{v}</option>)}
+            </select>
+          </FieldBox>
+          <FieldBox label="Status">
+            <select value={f.status} onChange={(e) => setFilter("status", e.target.value)} className={inputCls}>
+              <option value="">All statuses</option>
+              {STATUS_ORDER.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
+            </select>
+          </FieldBox>
         </div>
       </div>
 
       {/* ─── KPI CARDS ─── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <KpiCard label="Total Leads" color="text-stone-500" value={data.totalLeads} />
-        <KpiCard
-          label="Conversion"
-          color="text-emerald-600"
-          value={`${data.conversionRate}%`}
-          sub={`${data.approved} won`}
-        />
-        <KpiCard label="Calls" color="text-indigo-600" value={data.calls} />
-        <KpiCard label="Meetings" color="text-purple-600" value={data.meetings} />
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+        <KpiCard label="New leads" value={m.total} sub={`${scoped.length - m.total} older leads had activity`} />
+        <KpiCard label="Approved" color="text-emerald-700" value={m.approved} sub={`${m.conversion}% conversion · ${m.winRate}% win rate`} />
+        <KpiCard label="First response" color="text-indigo-700" value={fmtDays(m.firstTouch)} sub={`Median time to first action · ${m.notTouched} untouched`} />
+        <KpiCard label="Time to win" value={fmtDays(m.timeToWin)} sub="Average, created → approved" />
+        <KpiCard label="Fresh waiting" color={m.freshWaiting ? "text-amber-700" : undefined} value={m.freshWaiting} sub={`${m.unassigned} open leads unassigned`} />
+        <KpiCard label="Open pipeline" value={m.openCount} sub={`${m.ages[3].count} older than a month`} />
+        <KpiCard label="Meetings ahead" color="text-sky-700" value={m.upcoming} sub={m.overdue ? `${m.overdue} overdue` : "None overdue"} subTone={m.overdue ? "text-rose-600 font-semibold" : undefined} />
+        <KpiCard label="Team actions" value={m.actions} sub={`${m.actionMix[0]?.name ? `Mostly ${m.actionMix[0].name.toLowerCase()}s` : "No activity"}`} />
       </div>
 
-      {/* ─── CHART + RECENT ACTIVITY ─── */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-stone-200 shadow-sm">
-          <h3 className="text-sm font-bold text-stone-800 mb-3">Leads by Service</h3>
-          <div className="h-56 sm:h-72 -ml-2">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.leadsByService}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e7e5e4" />
-                <XAxis dataKey="name" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} interval={0} />
-                <YAxis tick={{ fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} width={28} />
-                <Tooltip cursor={{ fill: "#f5f5f4" }} contentStyle={{ borderRadius: 8 }} />
-                <Bar dataKey="count" fill="#6366f1" radius={[4, 4, 0, 0]} maxBarSize={40} />
-              </BarChart>
-            </ResponsiveContainer>
+      {/* ─── TREND + FUNNEL ─── */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <Card className="lg:col-span-2" title="Leads over time" sub={`New leads per ${trend.grain}, and how they ended up`}>
+          <div className="h-64 sm:h-72">
+            {m.total ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={trend.data} margin={{ top: 6, right: 8, left: -20, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="laLeads" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#4f46e5" stopOpacity={0.22} /><stop offset="95%" stopColor="#4f46e5" stopOpacity={0} /></linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={GRID} />
+                  <XAxis dataKey="label" tick={{ fill: INK, fontSize: 10 }} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={18} />
+                  <YAxis tick={{ fill: INK, fontSize: 10 }} axisLine={false} tickLine={false} allowDecimals={false} />
+                  <Tooltip contentStyle={tipStyle} />
+                  <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
+                  <Area type="monotone" dataKey="Leads" stroke="#4f46e5" strokeWidth={2} fill="url(#laLeads)" />
+                  <Area type="monotone" dataKey="Approved" stroke={STATUS_COLOR.Approved} strokeWidth={2} fill="transparent" />
+                  <Area type="monotone" dataKey="Lost" name="Not interested" stroke={STATUS_COLOR["Not Interested"]} strokeWidth={2} strokeDasharray="4 3" fill="transparent" />
+                </AreaChart>
+              </ResponsiveContainer>
+            ) : <EmptyBox />}
           </div>
-        </div>
+        </Card>
 
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-stone-200 shadow-sm">
-          <h3 className="text-sm font-bold text-stone-800 mb-3">Recent Calls & Meetings</h3>
-          <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-            {data.recentActivity.length === 0 ? (
-              <p className="text-sm text-stone-500">No follow-ups in this range.</p>
-            ) : (
-              data.recentActivity.map((act: any, i: number) => {
-                const m = actionMeta(act.type);
-                return (
-                  <button
-                    key={i}
-                    onClick={() => {
-                      const target = data.leads.find((l: any) => l._id === act.leadId);
-                      if (target) setSelectedLead(target);
-                    }}
-                    className="w-full text-left flex items-start gap-3 p-3 active:bg-indigo-50 hover:bg-indigo-50/50 rounded-xl border border-stone-100 transition-colors"
-                  >
-                    <div className={`mt-0.5 w-9 h-9 rounded-full flex items-center justify-center shrink-0 ring-1 ${m.ring}`}>
-                      <span className="text-base">{m.icon}</span>
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-stone-800 truncate">
-                        {act.leadName ? `[${act.leadName}] ` : ""}{act.note || `${act.type} logged`}
-                      </p>
-                      <p className="text-[11px] text-stone-500 mt-0.5">
-                        {new Date(act.date).toLocaleString()} · by {act.loggedBy}
-                      </p>
-                    </div>
+        <Card title="Pipeline funnel" sub="How far new leads have got">
+          <ul className="space-y-3">
+            {m.funnel.map((st, i) => (
+              <li key={st.key}>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-xs font-semibold text-stone-800">{st.label}</span>
+                  <span className="text-xs tabular-nums text-stone-900">
+                    <b>{st.count}</b>
+                    {i > 0 && <span className="ml-1 text-stone-400">{pct(st.count, m.funnel[i - 1].count)}% of previous</span>}
+                  </span>
+                </div>
+                <div className="mt-1 h-6 w-full overflow-hidden rounded-md bg-stone-100">
+                  <div
+                    className="h-full rounded-md"
+                    style={{ width: `${(st.count / funnelMax) * 100}%`, background: ["#a8a29e", "#f97316", "#4f46e5", "#10b981"][i] }}
+                  />
+                </div>
+                <p className="mt-0.5 text-[10.5px] text-stone-400">{st.hint}</p>
+              </li>
+            ))}
+          </ul>
+          {m.lost > 0 && (
+            <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] text-rose-800">
+              {m.lost} lead{m.lost > 1 ? "s" : ""} marked Not Interested ({pct(m.lost, m.total)}%)
+            </p>
+          )}
+        </Card>
+      </div>
+
+      {/* ─── BREAKDOWNS ─── */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <Card title="Status" sub="New leads by current status">
+          <Bars rows={m.statuses.map((s) => ({ name: s.name, count: s.count, color: STATUS_COLOR[s.key] }))} total={m.total}
+            onPick={(name) => setFilter("status", STATUS_ORDER.find((s) => statusLabel(s) === name) || "")} />
+        </Card>
+        <Card title="Open leads by age" sub="Everything still in progress">
+          <Bars rows={m.ages.map((a, i) => ({ name: a.label, count: a.count, color: ["#10b981", "#f59e0b", "#f97316", "#ef4444"][i] }))} total={m.openCount} />
+        </Card>
+        <Card title="Top industries">
+          <Bars rows={m.industries} total={m.total} />
+        </Card>
+        <Card title="Client mix">
+          <div className="space-y-4">
+            <Split label="Region" rows={m.region} total={m.total} colors={["#4f46e5", "#f59e0b", "#a8a29e"]} />
+            <Split label="Client type" rows={m.clientType} total={m.total} colors={["#0ea5e9", "#8b5cf6", "#a8a29e"]} />
+            <div>
+              <p className="mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-stone-500">Countries</p>
+              <Bars rows={m.countries} total={m.total} />
+            </div>
+          </div>
+        </Card>
+        <Card title="Team activity" sub="Actions logged in range">
+          <Bars rows={m.actionMix.map((a) => ({ ...a, name: `${actionMeta(a.name).icon} ${a.name}` }))} total={m.actions} />
+        </Card>
+        <Card title="Overdue meetings" sub="Scheduled, not marked done">
+          {m.overdueLeads.length === 0 ? (
+            <p className="py-6 text-center text-sm text-stone-500">Nothing overdue.</p>
+          ) : (
+            <ul className="max-h-64 space-y-1.5 overflow-y-auto">
+              {m.overdueLeads.map((l: any) => (
+                <li key={l._id}>
+                  <button onClick={() => setSelectedLead(l)} className="flex w-full items-center gap-2 rounded-lg border border-stone-100 px-3 py-2 text-left hover:bg-rose-50/50">
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold text-stone-800">{getLeadDisplayTitle(l)}</span>
+                      <span className="block text-[11px] text-stone-500">
+                        {new Date(l.scheduledFollowUp.date).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · {l.assignedTo || "Unassigned"}
+                      </span>
+                    </span>
                   </button>
-                );
-              })
-            )}
-          </div>
-        </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
       </div>
+
+      {/* ─── PERFORMANCE TABLES ─── */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        <PerfTable title="By service" rows={m.byService} onPick={(v) => setFilter("service", v === "Not set" ? "" : v)} />
+        <PerfTable title="By lead source" rows={m.bySource} onPick={(v) => setFilter("source", v === "Not set" ? "" : v)} />
+        <PerfTable title="By owner" rows={m.byOwner} onPick={(v) => setFilter("assignee", v === "Unassigned" ? "__none__" : v)} />
+      </div>
+
+      {/* ─── ACTIVITY FEED ─── */}
+      <Card title="Latest activity" sub="Every change, note, meeting and file in range, newest first">
+        {m.feed.length === 0 ? (
+          <p className="py-6 text-center text-sm text-stone-500">No activity in this range.</p>
+        ) : (
+          <ul className="max-h-80 divide-y divide-stone-100 overflow-y-auto">
+            {m.feed.map((a: any, i: number) => {
+              const meta = actionMeta(a.action);
+              return (
+                <li key={i}>
+                  <button onClick={() => setSelectedLead(a.lead)} className="flex w-full items-start gap-3 px-1 py-2.5 text-left hover:bg-stone-50">
+                    <span className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full ring-1 text-sm ${meta.ring}`}>{meta.icon}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm text-stone-800">
+                        <b>{a.performedBy}</b> <span className="text-stone-500">{a.action.toLowerCase()}</span> · {getLeadDisplayTitle(a.lead)}
+                      </span>
+                      {a.details && <span className="block truncate text-[11.5px] text-stone-500">{a.details}</span>}
+                    </span>
+                    <span className="shrink-0 text-[11px] text-stone-400">{relTime(a.timestamp)}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
 
       {/* ─── LEADS LIST ─── */}
       <div className="bg-white rounded-2xl border border-stone-200 shadow-sm overflow-hidden">
         <div className="px-4 sm:px-5 py-3 sm:py-4 border-b border-stone-200 space-y-2">
-          <div className="flex items-center justify-between gap-3">
-            <h3 className="text-sm font-bold text-stone-800">Leads in range</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1">
+              {([["new", `New in range (${fresh.length})`], ["active", `Any activity (${scoped.length})`]] as const).map(([k, label]) => (
+                <button
+                  key={k}
+                  onClick={() => setListScope(k)}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold ${listScope === k ? "bg-stone-900 text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <span className="text-[11px] text-stone-500">
-              {filteredLeads.length} of {data.leads.length}
+              {filteredLeads.length} shown
             </span>
           </div>
           <input
@@ -263,7 +529,7 @@ export default function LeadAnalysisPanel({
         ) : (
           <>
             {/* MOBILE cards */}
-            <ul className="lg:hidden divide-y divide-stone-100">
+            <ul className="lg:hidden max-h-[36rem] overflow-y-auto divide-y divide-stone-100">
               {filteredLeads.map((lead: any) => (
                 <li key={lead._id}>
                   <button
@@ -272,29 +538,20 @@ export default function LeadAnalysisPanel({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-stone-800 truncate flex items-center gap-1.5">
-                          {getLeadDisplayTitle(lead)}
-                          {lead.clientType === "Business" && (
-                            <span className="shrink-0 px-1 py-0.5 rounded text-[7px] font-bold uppercase tracking-wider bg-violet-100 text-violet-700 border border-violet-200">
-                              Business
-                            </span>
-                          )}
-                        </p>
+                        <p className="font-semibold text-stone-800 truncate">{getLeadDisplayTitle(lead)}</p>
                         <p className="text-[11px] text-stone-500 truncate">
                           {lead.companyName ? `Contact: ${lead.fullName}` : lead.email}
                         </p>
                       </div>
                       <span className={`shrink-0 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded-full border ${STATUS_STYLES[lead.status] || "bg-stone-100 text-stone-700 border-stone-200"}`}>
-                        {lead.status}
+                        {statusLabel(lead.status)}
                       </span>
                     </div>
-                    <div className="flex items-center gap-3 mt-2 text-[11px] text-stone-500">
+                    <div className="flex items-center gap-2 mt-2 text-[11px] text-stone-500">
                       <span className="truncate">{lead.serviceCategory || "—"}</span>
                       <span>·</span>
-                      <span className="truncate text-indigo-600 font-medium">{lead.industry || "No Industry"}</span>
-                      <span className="ml-auto shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold">
-                        📋 {lead.auditLogs?.length || 0}
-                      </span>
+                      <span className="truncate">{lead.assignedTo || "Unassigned"}</span>
+                      <span className="ml-auto shrink-0">{relTime(lead.updatedAt)}</span>
                     </div>
                   </button>
                 </li>
@@ -302,17 +559,18 @@ export default function LeadAnalysisPanel({
             </ul>
 
             {/* DESKTOP table */}
-            <div className="hidden lg:block overflow-x-auto">
+            <div className="hidden lg:block max-h-[36rem] overflow-auto">
               <table className="w-full text-sm">
-                <thead className="bg-stone-50 border-b border-stone-200">
+                <thead className="sticky top-0 z-10 bg-stone-50 border-b border-stone-200">
                   <tr className="text-[11px] uppercase tracking-wider text-stone-500 font-bold">
                     <th className="text-left px-5 py-3">Client</th>
                     <th className="text-left px-3 py-3">Service</th>
-                    <th className="text-left px-3 py-3">Industry</th>
+                    <th className="text-left px-3 py-3">Source</th>
                     <th className="text-left px-3 py-3">Status</th>
                     <th className="text-left px-3 py-3">Assigned</th>
                     <th className="text-left px-3 py-3">Created</th>
-                    <th className="text-left px-3 py-3">Logs</th>
+                    <th className="text-left px-3 py-3">First action</th>
+                    <th className="text-left px-3 py-3">Activity</th>
                     <th className="text-right px-5 py-3"></th>
                   </tr>
                 </thead>
@@ -324,33 +582,28 @@ export default function LeadAnalysisPanel({
                       onClick={() => setSelectedLead(lead)}
                     >
                       <td className="px-5 py-3">
-                        <p className="font-semibold text-stone-800 flex items-center gap-1.5">
-                          {getLeadDisplayTitle(lead)}
-                          {lead.clientType === "Business" && (
-                            <span className="shrink-0 px-1 py-0.5 rounded text-[7px] font-bold uppercase tracking-wider bg-violet-100 text-violet-700 border border-violet-200">
-                              Business
-                            </span>
-                          )}
-                        </p>
-                        <p className="text-[11px] text-stone-500">
-                          {lead.companyName ? `Contact: ${lead.fullName}` : lead.email}
+                        <p className="font-semibold text-stone-800 max-w-[16rem] truncate">{getLeadDisplayTitle(lead)}</p>
+                        <p className="text-[11px] text-stone-500 max-w-[16rem] truncate">
+                          {lead.industry || (lead.companyName ? `Contact: ${lead.fullName}` : lead.email)}
                         </p>
                       </td>
-                      <td className="px-3 py-3 text-stone-700">{lead.serviceCategory || "—"}</td>
-                      <td className="px-3 py-3 text-stone-700 text-[11px] font-medium text-indigo-600">{lead.industry || "—"}</td>
+                      <td className="px-3 py-3 text-stone-700 text-xs">{lead.serviceCategory || "—"}</td>
+                      <td className="px-3 py-3 text-stone-700 text-xs">{lead.sourceName || "—"}</td>
                       <td className="px-3 py-3">
                         <span className={`inline-block px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full border ${STATUS_STYLES[lead.status] || "bg-stone-100 text-stone-700 border-stone-200"}`}>
-                          {lead.status}
+                          {statusLabel(lead.status)}
                         </span>
                       </td>
-                      <td className="px-3 py-3 text-stone-700">{lead.assignedTo || "Unassigned"}</td>
-                      <td className="px-3 py-3 text-stone-500 text-[12px]">
-                        {new Date(lead.createdAt).toLocaleDateString()}
+                      <td className="px-3 py-3 text-stone-700 text-xs">{lead.assignedTo || <span className="italic text-stone-400">Unassigned</span>}</td>
+                      <td className="px-3 py-3 text-stone-500 text-xs">{new Date(lead.createdAt).toLocaleDateString()}</td>
+                      <td className="px-3 py-3 text-stone-500 text-xs">
+                        {lead.firstTouchAt ? `after ${fmtDays((new Date(lead.firstTouchAt).getTime() - new Date(lead.createdAt).getTime()) / DAY)}` : <span className="text-amber-700">Not yet</span>}
                       </td>
-                      <td className="px-3 py-3">
-                        <span className="inline-block min-w-[26px] text-center px-2 py-0.5 text-[11px] font-bold rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200">
+                      <td className="px-3 py-3 text-xs text-stone-600">
+                        <span className="inline-block min-w-[26px] text-center px-2 py-0.5 font-bold rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200" title="Audit entries in range">
                           {lead.auditLogs?.length || 0}
                         </span>
+                        {lead.messageCount > 0 && <span className="ml-1.5 text-stone-500" title="Chat messages">💬 {lead.messageCount}</span>}
                       </td>
                       <td className="px-5 py-3 text-right">
                         <span className="text-indigo-600 text-xs font-semibold">View →</span>
@@ -379,6 +632,123 @@ export default function LeadAnalysisPanel({
       )}
     </div>
   );
+}
+
+/* ── Overview building blocks ── */
+const inputCls = "w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20";
+
+function FieldBox({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1">
+      <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function Card({ title, sub, children, className = "" }: { title: string; sub?: string; children: React.ReactNode; className?: string }) {
+  return (
+    <section className={`rounded-2xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5 ${className}`}>
+      <h3 className="text-sm font-bold text-stone-900">{title}</h3>
+      <p className="mb-3 mt-0.5 text-[11.5px] text-stone-500">{sub || " "}</p>
+      {children}
+    </section>
+  );
+}
+
+function Bars({ rows, total, onPick }: { rows: { name: string; count: number; color?: string }[]; total: number; onPick?: (name: string) => void }) {
+  if (!rows.length || !total) return <EmptyBox />;
+  const max = Math.max(...rows.map((r) => r.count), 1);
+  return (
+    <ul className="space-y-2">
+      {rows.map((r) => {
+        const body = (
+          <>
+            <div className="flex items-center justify-between gap-2 text-[11.5px]">
+              <span className="truncate text-stone-700">{r.name}</span>
+              <span className="shrink-0 tabular-nums text-stone-900"><b>{r.count}</b> <span className="text-stone-400">{pct(r.count, total)}%</span></span>
+            </div>
+            <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-stone-100">
+              <div className="h-full rounded-full" style={{ width: `${(r.count / max) * 100}%`, background: r.color || "#6366f1" }} />
+            </div>
+          </>
+        );
+        return (
+          <li key={r.name} title={`${r.name}: ${r.count}`}>
+            {onPick ? <button onClick={() => onPick(r.name)} className="block w-full text-left hover:opacity-80">{body}</button> : body}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Split({ label, rows, total, colors }: { label: string; rows: { name: string; count: number }[]; total: number; colors: string[] }) {
+  if (!total) return null;
+  return (
+    <div>
+      <p className="mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-stone-500">{label}</p>
+      <div className="flex h-2.5 w-full gap-[2px] overflow-hidden rounded-full">
+        {rows.map((r, i) => <div key={r.name} title={`${r.name}: ${r.count}`} style={{ width: `${(r.count / total) * 100}%`, background: colors[i % colors.length] }} />)}
+      </div>
+      <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+        {rows.map((r, i) => (
+          <span key={r.name} className="inline-flex items-center gap-1.5 text-[11px] text-stone-600">
+            <span className="h-2 w-2 rounded-full" style={{ background: colors[i % colors.length] }} />
+            {r.name} <b className="tabular-nums text-stone-900">{r.count}</b> <span className="text-stone-400">{pct(r.count, total)}%</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PerfTable({ title, rows, onPick }: { title: string; rows: { name: string; leads: number; approved: number; lost: number; open: number }[]; onPick: (name: string) => void }) {
+  return (
+    <section className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
+      <h3 className="border-b border-stone-200 px-4 py-3 text-sm font-bold text-stone-900 sm:px-5">{title}</h3>
+      {rows.length === 0 ? <EmptyBox /> : (
+        <div className="max-h-72 overflow-auto">
+          <table className="w-full text-xs">
+            <thead className="sticky top-0 bg-stone-50">
+              <tr className="text-left text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                <th className="px-4 py-2 sm:px-5">Name</th>
+                <th className="px-2 py-2 text-right">Leads</th>
+                <th className="px-2 py-2 text-right">Open</th>
+                <th className="px-2 py-2 text-right">Won</th>
+                <th className="px-4 py-2 sm:px-5">Conversion</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-stone-100">
+              {rows.map((r) => {
+                const c = pct(r.approved, r.leads);
+                return (
+                  <tr key={r.name} onClick={() => onPick(r.name)} className="cursor-pointer hover:bg-stone-50" title="Filter by this">
+                    <td className="max-w-[10rem] truncate px-4 py-2 font-medium text-stone-800 sm:px-5">{r.name}</td>
+                    <td className="px-2 py-2 text-right tabular-nums">{r.leads}</td>
+                    <td className="px-2 py-2 text-right tabular-nums text-stone-600">{r.open}</td>
+                    <td className="px-2 py-2 text-right tabular-nums font-semibold text-emerald-700">{r.approved}</td>
+                    <td className="px-4 py-2 sm:px-5">
+                      <div className="flex items-center gap-2">
+                        <div className="h-1.5 w-14 overflow-hidden rounded-full bg-stone-100">
+                          <div className="h-full rounded-full bg-emerald-500" style={{ width: `${c}%` }} />
+                        </div>
+                        <span className="tabular-nums text-stone-700">{c}%</span>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function EmptyBox() {
+  return <div className="flex min-h-24 items-center justify-center text-xs text-stone-400">No data in this range</div>;
 }
 
 /* ════════════════════════════════════════════════════════════════════
@@ -841,13 +1211,13 @@ function FilterChip({ active, onClick, label }: { active: boolean; onClick: () =
 }
 
 function KpiCard({
-  label, value, sub, color,
-}: { label: string; value: string | number; sub?: string; color: string }) {
+  label, value, sub, color, subTone,
+}: { label: string; value: string | number; sub?: string; color?: string; subTone?: string }) {
   return (
-    <div className="bg-white p-3 sm:p-5 rounded-2xl border border-stone-200 shadow-sm">
-      <p className={`text-[10px] sm:text-[11px] font-bold uppercase tracking-wider mb-1 ${color}`}>{label}</p>
-      <p className="text-2xl sm:text-3xl font-extrabold text-stone-800 leading-tight">{value}</p>
-      {sub && <p className="text-[10px] sm:text-[11px] text-stone-500 mt-1">{sub}</p>}
+    <div className="bg-white p-3 sm:p-4 rounded-2xl border border-stone-200 shadow-sm">
+      <p className="text-[10px] sm:text-[10.5px] font-bold uppercase tracking-wider text-stone-500">{label}</p>
+      <p className={`mt-1 text-2xl sm:text-[28px] font-bold leading-tight tabular-nums ${color || "text-stone-900"}`}>{value}</p>
+      {sub && <p className={`text-[10.5px] sm:text-[11px] mt-0.5 ${subTone || "text-stone-500"}`}>{sub}</p>}
     </div>
   );
 }
@@ -878,4 +1248,4 @@ function formatBytes(bytes?: number) {
   let n = bytes;
   while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
   return `${n.toFixed(n < 10 && i > 0 ? 1 : 0)} ${units[i]}`;
-}
+}

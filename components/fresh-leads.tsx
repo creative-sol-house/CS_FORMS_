@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { InquiryDoc, SessionUser } from "@/lib/types";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { InquiryDoc, SessionUser, UserDoc } from "@/lib/types";
 import ChatModal from "@/components/ChatModal";
 import ManageLeadModal from "@/components/ManageLeadModal";
-import LeadForm from "@/components/LeadForm"; // 👈 Added missing import
+import LeadForm from "@/components/LeadForm";
+
+const POLL_MS = 45_000; // same rhythm as the dashboard, only while the tab is visible
 
 const STATUSES = ["Select", "Reached Out", "Pending", "Interested", "Call Back", "Approved", "Not Interested"] as const;
 
@@ -15,7 +17,10 @@ const ICONS = {
   search: "M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z",
   refresh: "M4 4v5h5M20 20v-5h-5M5.6 9A8 8 0 0119 8.5M18.4 15A8 8 0 015 15.5",
   inbox: "M3 13h5l1 3h6l1-3h5M3 13l2.5-7.5A2 2 0 017.4 4h9.2a2 2 0 011.9 1.5L21 13v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5z",
+  user: "M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z",
 };
+
+type Scope = "all" | "mine-assigned" | "mine-created" | "unassigned" | "assigned";
 
 const unreadCountFor = (lead: InquiryDoc, userName: string) =>
   (lead.messages || []).reduce(
@@ -40,16 +45,22 @@ const Icon = ({ d, className = "w-4 h-4" }: { d: string; className?: string }) =
   </svg>
 );
 
-const GRID = "lg:grid lg:grid-cols-[minmax(0,2.2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_70px_150px_124px] lg:items-center lg:gap-4";
+const GRID = "lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.1fr)_minmax(0,1.3fr)_64px_140px_124px] lg:items-center lg:gap-3";
+const GRID_ADMIN = "lg:grid lg:grid-cols-[28px_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.1fr)_minmax(0,1.3fr)_64px_140px_124px] lg:items-center lg:gap-3";
 
-export default function FreshLeadsPage() {
+export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc[] }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [checking, setChecking] = useState(true);
   const [loading, setLoading] = useState(false);
   const [leads, setLeads] = useState<InquiryDoc[]>([]);
   const [error, setError] = useState("");
 
-  const [f, setF] = useState({ search: "", from: "", to: "", industry: "" });
+  const [f, setF] = useState({ search: "", from: "", to: "", industry: "", assignee: "" });
+  const [scope, setScope] = useState<Scope>("all");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [bulkTo, setBulkTo] = useState("");
+  const [assigning, setAssigning] = useState(false);
+  const [flash, setFlash] = useState("");
   const setFilter = (k: keyof typeof f, v: string) => setF((p) => ({ ...p, [k]: v }));
 
   const [selected, setSelected] = useState<InquiryDoc | null>(null);
@@ -59,6 +70,14 @@ export default function FreshLeadsPage() {
   const [editingLead, setEditingLead] = useState<InquiryDoc | null>(null);
 
   const isAdmin = user?.role === "admin";
+  const grid = isAdmin ? GRID_ADMIN : GRID;
+
+  // Admins assign to anyone; business developers listed first
+  const people = useMemo(
+    () => [...assignees].sort((a, b) =>
+      a.role === b.role ? a.name.localeCompare(b.name) : a.role === "business_developer" ? -1 : 1),
+    [assignees]
+  );
 
   useEffect(() => {
     (async () => {
@@ -76,18 +95,88 @@ export default function FreshLeadsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const loadLeads = async () => {
-    setLoading(true);
-    setError("");
+  const loadLeads = async (quiet = false) => {
+    if (!quiet) setLoading(true);
+    if (!quiet) setError("");
     try {
       const res = await fetch("/api/admin/inquiries/select", { cache: "no-store" });
       if (res.status === 401) return setUser(null);
       const json = await res.json();
-      json.success ? setLeads(json.inquiries || []) : setError(json.error || "Failed to load fresh leads");
+      if (json.success) {
+        const list: InquiryDoc[] = json.inquiries || [];
+        setLeads(list);
+        // drop picks for leads that are no longer fresh
+        setPicked((p) => (p.size ? new Set([...p].filter((id) => list.some((l) => l._id === id))) : p));
+      } else if (!quiet) setError(json.error || "Failed to load fresh leads");
     } catch (e: any) {
-      setError(e.message || "Network error");
+      if (!quiet) setError(e.message || "Network error");
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
+    }
+  };
+
+  // Poll every 45s while this tab is visible, so a lead the admin assigns shows up on its own
+  const loadRef = useRef(loadLeads);
+  useEffect(() => { loadRef.current = loadLeads; });
+  useEffect(() => {
+    if (!user) return;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let last = Date.now();
+    const poll = () => {
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+      last = Date.now();
+      loadRef.current(true);
+    };
+    const start = () => { if (timer) clearInterval(timer); timer = setInterval(poll, POLL_MS); };
+    const stop = () => { if (timer) clearInterval(timer); timer = null; };
+    const onVis = () => {
+      if (document.visibilityState === "visible") { if (Date.now() - last >= POLL_MS) poll(); start(); }
+      else stop();
+    };
+    if (document.visibilityState === "visible") start();
+    document.addEventListener("visibilitychange", onVis);
+    return () => { stop(); document.removeEventListener("visibilitychange", onVis); };
+  }, [user]);
+
+  const showFlash = (msg: string) => {
+    setFlash(msg);
+    setTimeout(() => setFlash(""), 3500);
+  };
+
+  // Admin: give one lead to someone (or "" to unassign)
+  const assignOne = async (lead: InquiryDoc, name: string) => {
+    const before = lead.assignedTo || "";
+    if (name === before) return;
+    setLeads((p) => p.map((l) => (l._id === lead._id ? { ...l, assignedTo: name } : l)));
+    try {
+      const json = await patch(lead._id, { assignedTo: name });
+      if (!json.success) throw new Error(json.error || "Could not assign");
+      setLeads((p) => p.map((l) => (l._id === lead._id ? json.inquiry : l)));
+      showFlash(name ? `${title(lead)} assigned to ${name}` : `${title(lead)} unassigned`);
+    } catch (e: any) {
+      setLeads((p) => p.map((l) => (l._id === lead._id ? { ...l, assignedTo: before } : l)));
+      setError(e.message || "Could not assign");
+    }
+  };
+
+  // Admin: give all ticked leads to one person
+  const assignPicked = async () => {
+    if (!picked.size) return;
+    const ids = [...picked];
+    const name = bulkTo === "__none__" ? "" : bulkTo;
+    if (!bulkTo) return;
+    setAssigning(true);
+    try {
+      const json = await patch("__bulk_assign__", { ids, assignedTo: name });
+      if (!json.success) throw new Error(json.error || "Could not assign");
+      setLeads((p) => p.map((l) => (picked.has(l._id) ? { ...l, assignedTo: name } : l)));
+      setPicked(new Set());
+      setBulkTo("");
+      showFlash(name ? `${ids.length} lead${ids.length > 1 ? "s" : ""} assigned to ${name}` : `${ids.length} lead${ids.length > 1 ? "s" : ""} unassigned`);
+    } catch (e: any) {
+      setError(e.message || "Could not assign");
+    } finally {
+      setAssigning(false);
     }
   };
 
@@ -142,29 +231,49 @@ export default function FreshLeadsPage() {
     const q = f.search.toLowerCase();
     const from = f.from ? new Date(f.from).setHours(0, 0, 0, 0) : -Infinity;
     const to = f.to ? new Date(f.to).setHours(23, 59, 59, 999) : Infinity;
+    const me = user?.name || "";
     return leads.filter((l: any) => {
       const t = new Date(l.createdAt).getTime();
       if (l.status !== "Select" || t < from || t > to) return false;
       if (f.industry && (l.industry || "") !== f.industry) return false;
+      if (f.assignee && (l.assignedTo || "") !== f.assignee) return false;
+      if (scope === "unassigned" && l.assignedTo) return false;
+      if (scope === "assigned" && !l.assignedTo) return false;
+      if (scope === "mine-assigned" && l.assignedTo !== me) return false;
+      if (scope === "mine-created" && !(l.createdById === user?.userId || l.createdBy === me)) return false;
       return (
         !q ||
-        [l.fullName, l.email, l.phone, l.consultantName, l.companyName, l.industry].some((v) =>
+        [l.fullName, l.email, l.phone, l.consultantName, l.companyName, l.industry, l.assignedTo].some((v) =>
           v?.toLowerCase?.().includes(q)
         )
       );
     });
-  }, [leads, f]);
+  }, [leads, f, scope, user]);
 
-  const activeFilters = Object.values(f).filter(Boolean).length;
+  const activeFilters = Object.values(f).filter(Boolean).length + (scope !== "all" ? 1 : 0);
 
-  const stats = useMemo(
-    () => [
-      { label: "Waiting", value: leads.length },
+  const stats = useMemo(() => {
+    const me = user?.name || "";
+    const base = [
+      { label: "Waiting", value: leads.length, scope: "all" as Scope },
+      isAdmin
+        ? { label: "Unassigned", value: leads.filter((l) => !l.assignedTo).length, scope: "unassigned" as Scope }
+        : { label: "Assigned to me", value: leads.filter((l) => l.assignedTo === me).length, scope: "mine-assigned" as Scope },
       { label: "New in 24h", value: leads.filter((l) => hoursOld(l.createdAt) < 24).length },
-      { label: "Unread chats", value: leads.reduce((n, l) => n + unreadCountFor(l, user?.name || ""), 0) },
-    ],
-    [leads, user]
-  );
+      { label: "Unread chats", value: leads.reduce((n, l) => n + unreadCountFor(l, me), 0) },
+    ];
+    return base;
+  }, [leads, user, isAdmin]);
+
+  const scopes: [Scope, string][] = isAdmin
+    ? [["all", "All"], ["unassigned", "Unassigned"], ["assigned", "Assigned"]]
+    : [["all", "All"], ["mine-assigned", "Assigned to me"], ["mine-created", "Created by me"]];
+
+  const allPicked = filtered.length > 0 && filtered.every((l) => picked.has(l._id));
+  const togglePick = (id: string) =>
+    setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const togglePickAll = () =>
+    setPicked(allPicked ? new Set() : new Set(filtered.map((l) => l._id)));
 
   const title = (i: any) => (i.clientType === "Business" && i.companyName?.trim?.()) || i.fullName || "Unnamed lead";
   const subtitle = (i: any) =>
@@ -182,16 +291,29 @@ export default function FreshLeadsPage() {
     <div className="text-black space-y-3">
       {/* Summary */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <dl className="grid grid-cols-3 divide-x divide-stone-200 rounded-xl border border-stone-200 bg-white shadow-sm sm:flex">
-          {stats.map((s) => (
-            <div key={s.label} className="px-4 py-2.5 sm:px-6">
-              <dt className="text-[11px] font-medium uppercase tracking-wide text-stone-500">{s.label}</dt>
-              <dd className="text-xl font-semibold tabular-nums text-stone-900">{s.value}</dd>
-            </div>
-          ))}
+        <dl className="grid grid-cols-2 divide-x divide-y divide-stone-200 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-sm sm:flex sm:divide-y-0">
+          {stats.map((s) => {
+            const inner = (
+              <>
+                <dt className="text-[11px] font-medium uppercase tracking-wide text-stone-500">{s.label}</dt>
+                <dd className="text-xl font-semibold tabular-nums text-stone-900">{s.value}</dd>
+              </>
+            );
+            return s.scope ? (
+              <button
+                key={s.label}
+                onClick={() => setScope(s.scope!)}
+                className={`px-4 py-2.5 text-left sm:px-6 transition-colors hover:bg-stone-50 ${scope === s.scope && s.scope !== "all" ? "bg-amber-50" : ""}`}
+              >
+                {inner}
+              </button>
+            ) : (
+              <div key={s.label} className="px-4 py-2.5 sm:px-6">{inner}</div>
+            );
+          })}
         </dl>
         <button
-          onClick={loadLeads}
+          onClick={() => loadLeads()}
           disabled={loading}
           className="inline-flex items-center justify-center gap-2 rounded-lg border border-stone-200 bg-white px-3.5 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-60"
         >
@@ -201,8 +323,14 @@ export default function FreshLeadsPage() {
       </div>
 
       {error && (
-        <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700">
-          {error}
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700">
+          <span>{error}</span>
+          <button onClick={() => setError("")} className="text-xs font-semibold hover:underline">Dismiss</button>
+        </div>
+      )}
+      {flash && (
+        <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
+          {flash}
         </div>
       )}
 
@@ -218,24 +346,77 @@ export default function FreshLeadsPage() {
               onChange={(e) => setFilter("search", e.target.value)}
             />
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 lg:w-[34rem]">
+          <div className={`grid grid-cols-2 gap-2 ${isAdmin ? "sm:grid-cols-4 lg:w-[44rem]" : "sm:grid-cols-3 lg:w-[34rem]"}`}>
             <input aria-label="From date" type="date" value={f.from} onChange={(e) => setFilter("from", e.target.value)} className={field} />
             <input aria-label="To date" type="date" value={f.to} onChange={(e) => setFilter("to", e.target.value)} className={field} />
             <select aria-label="Industry" value={f.industry} onChange={(e) => setFilter("industry", e.target.value)} className={`${field} col-span-2 sm:col-span-1`}>
               <option value="">All industries</option>
               {industryOptions.map((ind) => <option key={ind}>{ind}</option>)}
             </select>
+            {isAdmin && (
+              <select aria-label="Assigned to" value={f.assignee} onChange={(e) => setFilter("assignee", e.target.value)} className={`${field} col-span-2 sm:col-span-1`}>
+                <option value="">Anyone</option>
+                {people.map((p) => <option key={p._id} value={p.name}>{p.name}</option>)}
+              </select>
+            )}
           </div>
           {activeFilters > 0 && (
-            <button onClick={() => setF({ search: "", from: "", to: "", industry: "" })} className="rounded-lg px-3 py-2 text-xs font-semibold text-indigo-600 hover:bg-indigo-50">
+            <button onClick={() => { setF({ search: "", from: "", to: "", industry: "", assignee: "" }); setScope("all"); }} className="rounded-lg px-3 py-2 text-xs font-semibold text-indigo-600 hover:bg-indigo-50">
               Clear ({activeFilters})
             </button>
           )}
         </div>
 
+        {/* Scope tabs */}
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-stone-200 px-3 py-2">
+          {scopes.map(([k, label]) => (
+            <button
+              key={k}
+              onClick={() => setScope(k)}
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                scope === k ? "bg-stone-900 text-white" : "bg-stone-100 text-stone-600 hover:bg-stone-200"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Bulk assign bar (admin) */}
+        {isAdmin && picked.size > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-indigo-200 bg-indigo-50 px-3 py-2.5">
+            <span className="text-sm font-semibold text-indigo-900">{picked.size} selected</span>
+            <select
+              aria-label="Assign selected leads to"
+              value={bulkTo}
+              onChange={(e) => setBulkTo(e.target.value)}
+              className="min-w-44 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-sm outline-none focus:ring-2 focus:ring-indigo-500/20"
+            >
+              <option value="">Assign to…</option>
+              {people.map((p) => (
+                <option key={p._id} value={p.name}>{p.name}{p.role === "admin" ? " (admin)" : ""}</option>
+              ))}
+              <option value="__none__">Remove assignment</option>
+            </select>
+            <button
+              onClick={assignPicked}
+              disabled={!bulkTo || assigning}
+              className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {assigning ? "Assigning…" : "Assign"}
+            </button>
+            <button onClick={() => setPicked(new Set())} className="ml-auto text-xs font-semibold text-indigo-700 hover:underline">
+              Clear selection
+            </button>
+          </div>
+        )}
+
         {/* Column headings (desktop) */}
-        <div className={`hidden ${GRID} border-b border-stone-200 bg-stone-50 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-stone-500`}>
-          <span>Client</span><span>Industry / Service</span><span>Created by</span><span>Age</span><span>Status</span><span className="text-right">Actions</span>
+        <div className={`hidden ${grid} border-b border-stone-200 bg-stone-50 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-stone-500`}>
+          {isAdmin && (
+            <input type="checkbox" aria-label="Select all shown leads" checked={allPicked} onChange={togglePickAll} className="h-4 w-4 accent-indigo-600" />
+          )}
+          <span>Client</span><span>Industry / Service</span><span>Created by</span><span>Assigned to</span><span>Age</span><span>Status</span><span className="text-right">Actions</span>
         </div>
 
         <ul className="divide-y divide-stone-100">
@@ -244,13 +425,46 @@ export default function FreshLeadsPage() {
 
           {filtered.map((i: any) => {
             const unread = unreadCountFor(i, user.name);
+            const mine = !isAdmin && i.assignedTo === user.name;
             return (
-              <li key={i._id} className={`space-y-2 px-3 py-3 sm:px-4 lg:space-y-0 hover:bg-stone-50/70 ${GRID}`}>
+              <li
+                key={i._id}
+                className={`space-y-2 px-3 py-3 sm:px-4 lg:space-y-0 ${grid} ${
+                  picked.has(i._id) ? "bg-indigo-50/60" : mine ? "bg-amber-50/50 hover:bg-amber-50" : "hover:bg-stone-50/70"
+                }`}
+              >
+                {isAdmin && (
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${title(i)}`}
+                    checked={picked.has(i._id)}
+                    onChange={() => togglePick(i._id)}
+                    className="hidden h-4 w-4 accent-indigo-600 lg:block"
+                  />
+                )}
                 <div className="flex min-w-0 items-start justify-between gap-2">
-                  <button onClick={() => setSelected(i)} className="min-w-0 text-left">
-                    <p className="truncate text-sm font-semibold text-stone-900 hover:text-indigo-700">{title(i)}</p>
-                    <p className="truncate text-xs text-stone-500">{subtitle(i)}</p>
-                  </button>
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    {isAdmin && (
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${title(i)}`}
+                        checked={picked.has(i._id)}
+                        onChange={() => togglePick(i._id)}
+                        className="mt-1 h-4 w-4 shrink-0 accent-indigo-600 lg:hidden"
+                      />
+                    )}
+                    <button onClick={() => setSelected(i)} className="min-w-0 text-left">
+                      <p className="flex items-center gap-1.5 truncate text-sm font-semibold text-stone-900 hover:text-indigo-700">
+                        <span className="truncate">{title(i)}</span>
+                        {mine && (
+                          <span className="shrink-0 rounded-full border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-800">
+                            Assigned to you
+                          </span>
+                        )}
+                      </p>
+                      <p className="truncate text-xs text-stone-500">{subtitle(i)}</p>
+                    </button>
+                  </div>
                   <span className="shrink-0 text-xs text-stone-400 lg:hidden">{relTime(i.createdAt)}</span>
                 </div>
                 <div className="min-w-0 text-xs">
@@ -260,6 +474,38 @@ export default function FreshLeadsPage() {
                 <p className="truncate text-xs text-stone-600">
                   <span className="lg:hidden text-stone-400">Created by </span>{creator(i)}
                 </p>
+                <div className="min-w-0 text-xs">
+                  {isAdmin ? (
+                    <label className="flex items-center gap-2">
+                      <span className="shrink-0 text-stone-400 lg:hidden">Assign to</span>
+                      <select
+                        aria-label={`Assign ${title(i)}`}
+                        value={i.assignedTo || ""}
+                        onChange={(e) => assignOne(i, e.target.value)}
+                        className={`min-w-0 flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium outline-none focus:ring-2 focus:ring-indigo-500/20 ${
+                          i.assignedTo ? "border-indigo-200 bg-indigo-50 text-indigo-800" : "border-dashed border-stone-300 bg-white text-stone-500"
+                        }`}
+                      >
+                        <option value="">Unassigned</option>
+                        {people.map((p) => (
+                          <option key={p._id} value={p.name}>{p.name}{p.role === "admin" ? " (admin)" : ""}</option>
+                        ))}
+                        {i.assignedTo && !people.some((p) => p.name === i.assignedTo) && (
+                          <option value={i.assignedTo}>{i.assignedTo}</option>
+                        )}
+                      </select>
+                    </label>
+                  ) : (
+                    <p className="flex items-center gap-1 truncate text-stone-600">
+                      <span className="lg:hidden text-stone-400">Assigned to </span>
+                      {i.assignedTo ? (
+                        <span className={mine ? "font-semibold text-amber-800" : ""}>{mine ? "You" : i.assignedTo}</span>
+                      ) : (
+                        <span className="italic text-stone-400">Unassigned</span>
+                      )}
+                    </p>
+                  )}
+                </div>
                 <span className="hidden lg:block text-xs tabular-nums text-stone-500">{relTime(i.createdAt)}</span>
                 <div className="flex items-center gap-2 lg:contents">
                   <select
@@ -291,7 +537,11 @@ export default function FreshLeadsPage() {
           <div className="px-4 py-14 text-center">
             <p className="font-semibold text-stone-800">{activeFilters ? "No leads match these filters" : "No fresh leads"}</p>
             <p className="mt-1 text-sm text-stone-500">
-              {activeFilters ? "Try widening the dates or clearing the search." : "New leads show up here until they get a status."}
+              {activeFilters
+                ? "Try widening the dates or clearing the search."
+                : isAdmin
+                  ? "New leads show up here until they get a status. Assign them to someone from this list."
+                  : "New leads you create, and leads an admin assigns to you, show up here until they get a status."}
             </p>
           </div>
         )}
@@ -307,7 +557,7 @@ export default function FreshLeadsPage() {
           onClose={() => setSelected(null)}
           onUpdate={(updates) => updateLead(selected._id, updates)}
           onDelete={() => {}}
-          developers={[]}
+          developers={people}
           isAdmin={isAdmin}
           currentUser={user.name}
           canEdit={true} 
@@ -363,4 +613,4 @@ function IconButton({
       {badge && <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white" />}
     </button>
   );
-}
+}

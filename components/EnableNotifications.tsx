@@ -31,7 +31,6 @@ export default function EnableNotifications() {
   const [state, setState] = useState<State>("loading");
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [testResult, setTestResult] = useState("");
   const [reason, setReason] = useState("");
 
   useEffect(() => {
@@ -77,36 +76,10 @@ export default function EnableNotifications() {
     setOpen(false);
   };
 
-  const sendTest = async () => {
-    setBusy(true);
-    setTestResult("Sending…");
-    try {
-      await subscribeDevice(); // re-saves this device if the server lost it
-      const json = await (await fetch("/api/push/test", { method: "POST" })).json();
-      setTestResult(json.message || json.error || "The test failed.");
-    } catch (err) {
-      console.error("[push] test failed:", err);
-      setTestResult(describePushError(err));
-    }
-    setBusy(false);
-  };
-
   if (state === "loading") return null;
 
-  if (state === "granted")
-    return (
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-        <button
-          type="button"
-          onClick={sendTest}
-          disabled={busy}
-          className="rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-60"
-        >
-          Test notification
-        </button>
-        {testResult && <span role="status" className="text-xs text-stone-600">{testResult}</span>}
-      </div>
-    );
+  // Already on: nothing to show
+  if (state === "granted") return null;
 
   const help: Partial<Record<State, string>> = {
     unsupported: "This browser can't show notifications. Try Chrome, Edge, Firefox or Safari.",

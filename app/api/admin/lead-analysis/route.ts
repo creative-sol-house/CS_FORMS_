@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { connectDB } from "@/lib/mongodb";
 import Inquiry from "@/lib/Inquiry";
 import { verifySession } from "@/lib/auth";
+import { approvedAt, firstTouchAt } from "@/lib/analytics";
 
 async function getSession() {
   const cookieStore = await cookies();
@@ -26,6 +27,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
 
+  try {
   await connectDB();
 
   const url = new URL(req.url);
@@ -36,14 +38,18 @@ export async function GET(req: Request) {
   const leadQuery: any =
     session.role === "admin"
       ? {}
-      : { $or: [{ assignedTo: session.name }, { createdById: session.userId }] };
+      : { $or: [{ assignedTo: session.name }, { createdById: session.userId }, { createdBy: session.name }] };
 
   // ✅ Apply industry filter to the DB query if provided
   if (industryFilter) {
     leadQuery.industry = industryFilter;
   }
 
-  const allLeads = await Inquiry.find(leadQuery).sort({ createdAt: -1 }).lean();
+  const [allLeads, industries] = await Promise.all([
+    Inquiry.find(leadQuery).sort({ createdAt: -1 }).maxTimeMS(15_000).lean(),
+    // Full list for the filter, so picking one industry doesn't shrink the dropdown
+    Inquiry.distinct("industry", session.role === "admin" ? {} : { $or: leadQuery.$or }),
+  ]);
 
   const inRange = (d?: Date | string | null) => {
     if (!d) return false;
@@ -65,8 +71,16 @@ export async function GET(req: Request) {
         actionCounts[a] = (actionCounts[a] || 0) + 1;
       });
 
+      // Chat text stays on the server; the panel only needs counts
+      const msgs: any[] = Array.isArray(lead.messages) ? lead.messages : [];
+      const { messages: _omit, ...rest } = lead;
       return {
-        ...lead,
+        ...rest,
+        // Worked out from the full audit log, before it's cut to the date range
+        firstTouchAt: firstTouchAt(lead),
+        approvedAt: approvedAt(lead),
+        messageCount: msgs.length,
+        lastMessageAt: msgs.length ? msgs[msgs.length - 1].timestamp : null,
         auditLogs: filteredLogs,
         _matchesRange:
           !from && !to ? true : inRange(lead.createdAt) || filteredLogs.length > 0,
@@ -127,10 +141,15 @@ export async function GET(req: Request) {
       recentActivity: recentActivity.slice(0, 20),
       actionCounts,
       leads: scopedLeads,
+      industries: (industries as string[]).filter((v) => v && v.trim()).sort(),
       range: {
         from: from ? from.toISOString() : null,
         to: to ? to.toISOString() : null,
       },
     },
   });
-}
+  } catch (err: any) {
+    console.error("Lead Analysis error:", err);
+    return NextResponse.json({ success: false, error: err.message || "Internal server error" }, { status: 500 });
+  }
+}

@@ -195,13 +195,18 @@ const PILL = {
   emerald: "text-emerald-600",
   amber: "text-amber-600",
 };
-function Pill({ icon, label, tone = "indigo", href, onClick, solid }: { icon: string[]; label: string; tone?: keyof typeof PILL; href?: string; onClick?: () => void; solid?: boolean }) {
+function Pill({ icon, label, tone = "indigo", href, onClick, solid, badge }: { icon: string[]; label: string; tone?: keyof typeof PILL; href?: string; onClick?: () => void; solid?: boolean; badge?: number }) {
   const cls = `flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg border text-[11px] sm:text-sm font-semibold shrink-0 whitespace-nowrap transition-colors ${focusCls} ${
     solid ? "bg-indigo-600 border-indigo-600 text-white hover:bg-indigo-700" : "bg-white border-stone-200 text-stone-700 hover:bg-stone-50 hover:border-stone-300"}`;
   const inner = (
     <>
       <Icon d={icon} className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${solid ? "" : PILL[tone]}`} sw={2} />
       <span>{label}</span>
+      {!!badge && (
+        <span className="ml-0.5 min-w-5 rounded-full bg-amber-500 px-1.5 py-0.5 text-center text-[10px] font-bold leading-none text-white tabular-nums">
+          {badge > 99 ? "99+" : badge}
+        </span>
+      )}
     </>
   );
   return href ? <Link href={href} className={cls}>{inner}</Link> : <button onClick={onClick} className={cls}>{inner}</button>;
@@ -585,7 +590,6 @@ export default function AdminClient() {
   // Fresh leads ("Select") stay off the dashboard until their status is updated
   const inquiries = useMemo(() => allInquiries.filter((i) => i.status !== "Select"), [allInquiries]);
   const [allUsers, setAllUsers] = useState<UserDoc[]>([]);
-  const [analysis, setAnalysis] = useState<any[]>([]);
   const [af, setAf] = useState<Filters>(EMPTY); // admin / total leads filters
   const [bf, setBf] = useState<Filters>(EMPTY); // business-developer dashboard filters
   const [selected, setSelected] = useState<InquiryDoc | null>(null);
@@ -613,16 +617,9 @@ export default function AdminClient() {
     const json = await (await fetch("/api/admin/users", { cache: "no-store" })).json();
     if (json.success) setAllUsers(json.users);
   };
-  const loadAnalysis = async () => {
-    try {
-      const json = await (await fetch("/api/admin/user-analysis", { cache: "no-store" })).json();
-      if (json.success) setAnalysis(json.analysis);
-    } catch (e) { console.error("Failed to load analysis", e); }
-  };
   const bootstrap = async (u: SessionUser) => {
     setUser(u);
-    // In parallel; analysis is only used on its own tab, so don't wait for it
-    if (u.role === "admin") loadAnalysis();
+    // User Analysis loads its own data when its tab opens
     await Promise.all([loadInquiries(), u.role === "admin" ? loadUsers() : null]);
   };
 
@@ -729,7 +726,6 @@ export default function AdminClient() {
   const setView = async (v: string) => {
     router.push(`?tab=${v}`);
     if (v === "password-requests" || v === "users") await loadUsers();
-    if (v === "user-analysis") await loadAnalysis();
   };
 
   const login = async (email: string, password: string) => {
@@ -850,6 +846,10 @@ export default function AdminClient() {
   const ctx: Ctx = { user, isAdmin, developers, users: allUsers, update: updateLead, chat: openChat, view: setSelected, remove, canEdit, edit: setEditingLead };
   const title = isAdmin ? TITLES[tab] || "Dashboard Overview" : tab === "fresh-leads" || tab === "schedule" ? TITLES[tab] : "My Dashboard";
   const pct = (n: number) => (n / (mainLeads.length || 1)) * 100;
+  // Fresh leads waiting: assigned to me (business developer) or not yet assigned (admin)
+  const freshBadge = allInquiries.filter((i) =>
+    i.status === "Select" && (isAdmin ? !i.assignedTo : i.assignedTo === user.name)
+  ).length;
   const goStatus = (status: string) => { patchA({ status }); setView("leads"); };
 
   return (
@@ -877,7 +877,7 @@ export default function AdminClient() {
   {tab !== "dashboard" && <Pill href="?tab=dashboard" icon={ICON.grid} label="Dashboard" />}
   {["dashboard", "leads"].includes(tab) && <Pill solid icon={ICON.plus} label="Add" onClick={() => openAdd()} />}
   <Pill href="?tab=schedule" tone="emerald" icon={ICON.calendar} label="Schedule" />
-  <Pill href="?tab=fresh-leads" tone="amber" icon={ICON.sun} label="Fresh Leads" />
+  <Pill href="?tab=fresh-leads" tone="amber" icon={ICON.sun} label="Fresh Leads" badge={freshBadge} />
   <Pill href="/sol-ad-dash/my-analytics" icon={ICON.chart} label="My Analytics" />
   <div className="shrink-0"><InstallButton /></div>
 </div>
@@ -991,10 +991,10 @@ export default function AdminClient() {
         )}
 
         {/* ── OTHER TABS ── */}
-        {tab === "fresh-leads" && <FreshLeadsPage />}
+        {tab === "fresh-leads" && <FreshLeadsPage assignees={allUsers} />}
         {tab === "schedule" && <SchedulePage />}
         {tab === "users" && isAdmin && <UsersPanel currentUserId={user.userId} users={allUsers} reload={loadUsers} />}
-        {tab === "user-analysis" && isAdmin && <UserAnalysisPanel analysis={analysis} reload={loadAnalysis} onSelectLead={setSelected} />}
+        {tab === "user-analysis" && isAdmin && <UserAnalysisPanel onSelectLead={setSelected} />}
         {tab === "lead-analysis" && isAdmin && <LeadAnalysisPanel onUpdateLead={(lead) => { setEditingLead(lead); setSelected(null); }} />}
 
         {tab === "password-requests" && isAdmin && (
@@ -1040,4 +1040,4 @@ export default function AdminClient() {
       )}
     </div>
   );
-}
+}
