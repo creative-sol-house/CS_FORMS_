@@ -5,7 +5,6 @@ import { resolveLocation } from "@/lib/location";
 import User from "@/lib/User";
 import { sendMail, leadCreatedByDeveloperEmail } from "@/lib/mailer";
 import { notifyLeadCreated } from "@/lib/notify";
-import { broadcastLeadUpdate } from "@/app/api/admin/inquiries/stream/route";
 
 export async function POST(req: Request) {
   try {
@@ -113,11 +112,6 @@ export async function POST(req: Request) {
       console.error("Admin notify email failed:", mailErr);
     }
 
-    // ── Broadcast to live dashboards
-    try {
-      broadcastLeadUpdate(doc.toObject ? doc.toObject() : doc);
-    } catch {}
-
     return NextResponse.json({ success: true, id: doc._id });
   } catch (err: any) {
     console.error("❌ Inquiry API error:", err.name, err.message);
@@ -126,4 +120,4 @@ export async function POST(req: Request) {
       { status: 500 }
     );
   }
-}
+}

@@ -679,30 +679,50 @@ export default function AdminClient() {
     try { setHasDraft(!!localStorage.getItem(draftKey(user.userId))); } catch {}
   }, [user, addOpen]);
 
-  /* live updates */
+  /* updates: poll the list every 45s, only while this tab is visible.
+     (A long-lived stream kept a Vercel function running per open tab.) */
   useEffect(() => {
     if (!user) return;
-    const es = new EventSource("/api/admin/inquiries/stream");
-    const drop = (id: string) => {
-      setInquiries((p) => p.filter((i) => i._id !== id));
-      setChatLead((p) => (p?._id === id ? null : p));
-      setSelected((p) => (p?._id === id ? null : p));
+    const POLL_MS = 45_000;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let busy = false;
+    let lastPoll = Date.now(); // the first load already happened in bootstrap
+    // Keep an open lead/chat in step with the list, but only when it actually changed,
+    // so an open form isn't reset by an identical copy.
+    const sync = (list: InquiryDoc[]) => (p: InquiryDoc | null) => {
+      if (!p) return p;
+      const fresh = list.find((i) => i._id === p._id);
+      return fresh && JSON.stringify(fresh) !== JSON.stringify(p) ? fresh : p;
     };
-    es.onmessage = (e) => {
+    const poll = async () => {
+      if (busy || document.visibilityState !== "visible" || !navigator.onLine) return;
+      busy = true;
+      lastPoll = Date.now();
       try {
-        const data = JSON.parse(e.data);
-        if (data.type === "snapshot") return setInquiries(data.inquiries);
-        if (data.type !== "lead:update") return;
-        const lead = data.lead;
-        const mine = user.role === "admin" || (lead.createdById && lead.createdById === user.userId) ||
-          (lead.createdBy && lead.createdBy === user.name) || (lead.assignedTo && lead.assignedTo === user.name);
-        if (lead.__drop || lead.__deleted || !mine) return drop(lead._id);
-        setInquiries((p) => (p.some((i) => i._id === lead._id) ? p.map((i) => (i._id === lead._id ? lead : i)) : [lead, ...p]));
-        setChatLead((p) => (p?._id === lead._id ? lead : p));
-        setSelected((p) => (p?._id === lead._id ? lead : p));
-      } catch {}
+        const res = await fetch("/api/admin/inquiries", { cache: "no-store" });
+        if (res.status === 401) return setUser(null);
+        const json = await res.json();
+        if (!json.success) return;
+        const list: InquiryDoc[] = json.inquiries;
+        setInquiries(list);
+        setSelected(sync(list));
+        setChatLead(sync(list));
+      } catch {} finally { busy = false; }
     };
-    return () => es.close();
+    const start = () => {
+      if (timer) clearInterval(timer);
+      timer = setInterval(poll, POLL_MS);
+    };
+    const stop = () => { if (timer) clearInterval(timer); timer = null; };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        if (Date.now() - lastPoll >= POLL_MS) poll(); // catch up after being hidden
+        start();
+      } else stop();
+    };
+    if (document.visibilityState === "visible") start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => { stop(); document.removeEventListener("visibilitychange", onVisibility); };
   }, [user]);
 
   /* actions */

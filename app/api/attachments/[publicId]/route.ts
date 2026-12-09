@@ -58,7 +58,12 @@ export async function GET(
 
   let upstream: Response | null = null;
   for (const url of candidates) {
-    const r = await fetch(url);
+    let r: Response;
+    try {
+      r = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    } catch {
+      continue; // timed out or network error: try the next location
+    }
     if (r.ok) {
       upstream = r;
       break;
@@ -82,4 +87,4 @@ export async function GET(
       "X-Content-Type-Options": "nosniff",
     },
   });
-}
+}

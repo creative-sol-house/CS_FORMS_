@@ -54,7 +54,7 @@ export async function sendToDevices(subs: any[], payload: PushPayload, ttl = 864
         await webpush.sendNotification(
           { endpoint: s.endpoint, keys: s.keys },
           JSON.stringify(payload),
-          { TTL: ttl, urgency: "high" } // deliver promptly; ttl = how long to keep it if the device is off
+          { TTL: ttl, urgency: "high", timeout: 10_000 } // deliver promptly; ttl = how long to keep it if the device is off; give up after 10s
         );
         sent++;
       } catch (err: any) {
@@ -137,4 +137,4 @@ export async function notifyAssigned(lead: LeadLike, newAssignee: string, oldAss
       url: leadUrl(lead),
     });
   }
-}
+}

@@ -19,6 +19,10 @@ function getTransporter(): Transporter {
     port,
     secure: port === 465, // true for 465, false for other ports
     auth: { user, pass },
+    // Without these, a slow SMTP server keeps the function running (and billed) for minutes
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
   });
 
   return cached;

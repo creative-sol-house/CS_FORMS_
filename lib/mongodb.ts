@@ -16,12 +16,22 @@ export async function connectDB() {
   if (!cached.promise) {
     cached.promise = mongoose.connect(uri, {
       bufferCommands: false,
-      serverSelectionTimeoutMS: 10000,
+      serverSelectionTimeoutMS: 8000, // give up finding a server after 8s
+      connectTimeoutMS: 8000,         // TCP/TLS connect
+      socketTimeoutMS: 20000,         // a single query can't hang the function
+      maxIdleTimeMS: 60000,           // drop idle sockets on a frozen serverless instance
+      maxPoolSize: 5,                 // serverless: few connections per instance
       family: 4,
     } as any);
   }
 
-  cached.conn = await cached.promise;
+  try {
+    cached.conn = await cached.promise;
+  } catch (err) {
+    // Don't keep a failed connection attempt cached forever; retry on the next request
+    cached.promise = null;
+    throw err;
+  }
   (global as any).mongoose = cached;
   return cached.conn;
-}
+}

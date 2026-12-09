@@ -48,7 +48,7 @@ export async function resolveLocation(req: Request): Promise<SubmissionLocation>
   try {
     const res = await fetch(
       `http://ip-api.com/json/${ip}?fields=status,country,regionName,city,lat,lon`,
-      { cache: "no-store" }
+      { cache: "no-store", signal: AbortSignal.timeout(3000) } // best-effort: don't hold the request
     );
     const data = await res.json();
     if (data.status === "success") {
@@ -66,4 +66,4 @@ export async function resolveLocation(req: Request): Promise<SubmissionLocation>
   }
 
   return base;
-}
+}

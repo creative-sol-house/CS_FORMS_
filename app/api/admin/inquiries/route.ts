@@ -16,7 +16,6 @@ import {
   leadAssignedEmail,
   leadCreatedByDeveloperEmail,
 } from "@/lib/mailer";
-import { broadcastLeadUpdate } from "./stream/route";
 import cloudinary from "cloudinary";
 import { buildFieldDiffs, diffAttachments } from "@/lib/auditDiff";
 import { getIndustrySuggestions, findIndustryConflict } from "@/lib/industry";
@@ -408,10 +407,6 @@ export async function POST(req: Request) {
       console.error("Admin notify email failed:", mailErr);
     }
 
-    try {
-      broadcastLeadUpdate(lead.toObject ? lead.toObject() : lead);
-    } catch {}
-
     return NextResponse.json({ success: true, inquiry: lead });
   } catch (err: any) {
     console.error("POST /api/admin/inquiries error:", err);
@@ -535,15 +530,6 @@ export async function PATCH(req: Request) {
         );
       } catch (e) {
         console.error("GlobalIndustry sync (bulk) failed:", e);
-      }
-
-      for (const leadId of allowedIds) {
-        const doc = await Inquiry.findById(leadId).lean();
-        if (doc) {
-          try {
-            broadcastLeadUpdate(doc);
-          } catch {}
-        }
       }
 
       return NextResponse.json({
@@ -989,12 +975,6 @@ export async function PATCH(req: Request) {
       }
     }
 
-    try {
-      broadcastLeadUpdate(updated);
-    } catch (e) {
-      console.error("SSE broadcast failed:", e);
-    }
-
     return NextResponse.json({ success: true, inquiry: updated });
   } catch (err: any) {
     console.error("PATCH /api/admin/inquiries error:", err);
@@ -1058,12 +1038,6 @@ export async function DELETE(req: Request) {
       ).catch((e) => console.error("Cloudinary delete cleanup failed:", e));
     }
 
-    try {
-      broadcastLeadUpdate({ _id: id, __deleted: true });
-    } catch (e) {
-      console.error("SSE broadcast (delete) failed:", e);
-    }
-
     return NextResponse.json({ success: true });
   } catch (err: any) {
     console.error("DELETE /api/admin/inquiries error:", err);
@@ -1072,4 +1046,4 @@ export async function DELETE(req: Request) {
       { status: 500 }
     );
   }
-}
+}

@@ -78,6 +78,7 @@ export async function POST(req: Request) {
             {
               folder: "leads/extra-content",
               resource_type: "raw", // required for docs / pdfs
+              timeout: 30_000,
               public_id: `${Date.now()}-${file.name.replace(/[^\w.\-]/g, "_")}`,
             },
             (error, result) => (error ? reject(error) : resolve(result))
@@ -120,6 +121,7 @@ export async function POST(req: Request) {
         .upload_stream(
           {
             folder: "crm_profiles",
+            timeout: 30_000,
             transformation: [{ width: 200, height: 200, crop: "fill" }],
           },
           (error, result) => {
@@ -150,4 +152,4 @@ export async function POST(req: Request) {
       { status: 500 }
     );
   }
-}
+}
