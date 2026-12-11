@@ -29,6 +29,7 @@ export interface IInquiry extends Omit<InquiryData, "scheduledFollowUp">, Docume
     time: string;
     note?: string;
     createdBy?: string;
+    createdById?: string;
     createdAt?: Date;
       status?: "pending" | "completed" | "cancelled"; 
 
@@ -75,6 +76,7 @@ const ScheduledFollowUpSchema = new Schema(
     time: { type: String, required: true, trim: true }, // "HH:mm"
     note: { type: String, trim: true, default: "" },
     createdBy: { type: String, trim: true },
+    createdById: { type: String, trim: true }, // who set the meeting: gets the 10-minute reminder
     createdAt: { type: Date, default: Date.now },
       status: { type: String, enum: ["pending", "completed", "cancelled"], default: "pending" },
 
@@ -254,6 +256,9 @@ sourceName: { type: String, trim: true, default: "Website Form" },
   },
   { timestamps: true }
 );
+
+// Keeps the every-minute reminder check cheap
+InquirySchema.index({ "scheduledFollowUp.date": 1 });
 
 
 if (process.env.NODE_ENV !== "production") {

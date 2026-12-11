@@ -18,7 +18,7 @@ const clock = (hhmm: string) => {
   return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 };
 
-/** Notifies the people on every meeting starting within the next 10 minutes. Safe to call often. */
+/** Notifies whoever scheduled each meeting starting within the next 10 minutes. Safe to call often. */
 export async function sendDueReminders(): Promise<number> {
   // Don't mark anything as sent if this server can't send
   const problem = pushConfigError();
@@ -48,8 +48,11 @@ export async function sendDueReminders(): Promise<number> {
 
     const minutes = Math.max(1, Math.round((start - now) / 60000));
     const name = lead.fullName || lead.companyName || "a lead";
+    // The person who scheduled the meeting. Older meetings saved before we stored that
+    // fall back to the lead's owner and assignee, so nobody misses one.
+    const scheduler = meeting.createdById || meeting.createdBy;
     await sendToUsers(
-      [lead.assignedTo, lead.createdById, lead.createdBy, meeting.createdBy],
+      scheduler ? [scheduler] : [lead.assignedTo, lead.createdById, lead.createdBy],
       "", // nobody is excluded: this is a reminder, not someone's action
       {
         title: `Meeting in ${minutes} minute${minutes === 1 ? "" : "s"}`,

@@ -51,12 +51,14 @@ const CLOCK_SKEW_MS = 30_000;
 
 function normalizeScheduledFollowUp(
   raw: any,
-  createdBy: string
+  createdBy: string,
+  createdById: string
 ): {
   date: Date;
   time: string;
   note: string;
   createdBy: string;
+  createdById: string;
   createdAt: Date;
   status: "pending" | "completed";
 } | null {
@@ -92,6 +94,7 @@ function normalizeScheduledFollowUp(
     time,       // display hint only
     note,
     createdBy,
+    createdById,
     createdAt: new Date(),
     status,
   };
@@ -258,7 +261,8 @@ export async function POST(req: Request) {
     try {
       scheduledFollowUp = normalizeScheduledFollowUp(
         body.scheduledFollowUp,
-        session.name
+        session.name,
+        session.userId
       );
     } catch (msg: any) {
       return NextResponse.json(
@@ -674,7 +678,8 @@ export async function PATCH(req: Request) {
       try {
         updates.scheduledFollowUp = normalizeScheduledFollowUp(
           updates.scheduledFollowUp,
-          session.name
+          session.name,
+          session.userId
         );
       } catch (msg: any) {
         return NextResponse.json(
