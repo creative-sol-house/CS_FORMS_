@@ -337,7 +337,7 @@ function ConfirmDoneModal({
                   {error}
                 </p>
               )}
-            </div>
+            </div>   
 
             <div className="flex gap-2.5 border-t border-stone-100 bg-stone-50/70 px-6 py-4">
               <button
