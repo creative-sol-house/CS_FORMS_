@@ -865,6 +865,9 @@ export default function ManageLeadModal({
                         value={lead.assignedTo || ""}
                         onChange={(v) => onUpdate({ assignedTo: v })}
                       />
+                      {lead.status !== "Select" && (
+                        <p className="mt-1.5 text-[10px] text-stone-500">Reassigning sends it to their Fresh Leads until they update the status.</p>
+                      )}
                     </div>
                   )}
 

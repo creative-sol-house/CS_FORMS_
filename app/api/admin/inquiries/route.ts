@@ -576,7 +576,12 @@ export async function PATCH(req: Request) {
 
       // Only touch leads whose assignee actually changes
       const res = await Inquiry.updateMany(
-        { _id: { $in: ids }, assignedTo: { $ne: assignee } },
+        {
+          _id: { $in: ids },
+          assignedTo: { $ne: assignee },
+          // leads already worked on are handled below (sent back to Fresh)
+          ...(assignee ? { status: "Select" } : {}),
+        },
         {
           $set: { assignedTo: assignee },
           $push: {
@@ -590,7 +595,28 @@ export async function PATCH(req: Request) {
         }
       );
 
-      const changed = res.modifiedCount || 0;
+      // A lead that already has a status goes back to Fresh Leads for the
+      // new assignee, and moves to their dashboard once they update it.
+      let resetCount = 0;
+      if (assignee) {
+        const reset = await Inquiry.updateMany(
+          { _id: { $in: ids }, assignedTo: { $ne: assignee }, status: { $ne: "Select" } },
+          {
+            $set: { assignedTo: assignee, status: "Select" },
+            $push: {
+              auditLogs: {
+                action: "Update",
+                details: `Assigned To: → "${assignee}" · Status: back to Fresh for the new assignee`,
+                performedBy: session.name,
+                timestamp: new Date(),
+              },
+            },
+          }
+        );
+        resetCount = reset.modifiedCount || 0;
+      }
+
+      const changed = (res.modifiedCount || 0) + resetCount;
       if (assignee && changed > 0) {
         after(() => notifyBulkAssigned(changed, assignee, session.userId, session.name));
       }
@@ -610,6 +636,7 @@ export async function PATCH(req: Request) {
 
     const previousStatus = inquiry.status;
     const previousAssignee = inquiry.assignedTo;
+    let resetToFresh = false;
 
     // ── PERMISSIONS ────────────────────────────────────────────
     if (session.role !== "admin") {
@@ -646,6 +673,15 @@ export async function PATCH(req: Request) {
           );
         }
         updates.assignedTo = nextAssignee;
+        // Reassigned to someone: it goes back to Fresh Leads for them and
+        // moves to their dashboard once they update the status. If the admin
+        // picked a status in the same save, that choice wins.
+        const statusPicked =
+          updates.status !== undefined && updates.status !== previousStatus;
+        if (nextAssignee && !statusPicked && previousStatus !== "Select") {
+          updates.status = "Select";
+          resetToFresh = true;
+        }
       }
     }
 
@@ -928,7 +964,8 @@ export async function PATCH(req: Request) {
       );
 
     const updatedStatus = updated.status;
-    if (updatedStatus && updatedStatus !== previousStatus) {
+    // A reset to Fresh on reassignment is covered by the "assigned" notice
+    if (updatedStatus && updatedStatus !== previousStatus && !resetToFresh) {
       after(() =>
         notifyStatusChanged(
           updated,

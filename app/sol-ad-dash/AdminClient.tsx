@@ -340,6 +340,11 @@ function LeadList({ leads, variant, c }: { leads: InquiryDoc[]; variant: Variant
     if (status === "Select" && !window.confirm(`Move ${leadTitle(i)} to Fresh Leads? It will leave the dashboard.`)) return;
     c.update(i._id, { status });
   };
+  // Reassigning a worked lead sends it to the new person's Fresh Leads
+  const setAssignee = (i: InquiryDoc, name: string) => {
+    if (name && i.status !== "Select" && !window.confirm(`Assign ${leadTitle(i)} to ${name}? It moves to their Fresh Leads until they update the status.`)) return;
+    c.update(i._id, { assignedTo: name });
+  };
   const StatusCell = ({ i }: { i: InquiryDoc }) => (
     <select value={i.status} onChange={(e) => setStatus(i, e.target.value)} aria-label={`Status of ${leadTitle(i)}`}
       className={`w-full min-w-0 text-[10px] border rounded-md p-1 focus:border-indigo-400 outline-none ${recent ? STATUS_PILL[i.status] || "bg-white border-stone-200" : "bg-white border-stone-200"}`}>
@@ -349,7 +354,7 @@ function LeadList({ leads, variant, c }: { leads: InquiryDoc[]; variant: Variant
   const Assigned = ({ i }: { i: InquiryDoc }) => {
     if (all && c.isAdmin)
       return (
-        <select value={i.assignedTo || ""} onChange={(e) => c.update(i._id, { assignedTo: e.target.value })} className="w-full text-[10px] border border-stone-200 rounded-md p-1 bg-white outline-none">
+        <select value={i.assignedTo || ""} onChange={(e) => setAssignee(i, e.target.value)} className="w-full text-[10px] border border-stone-200 rounded-md p-1 bg-white outline-none">
           <option value="">Unassigned</option>{c.developers.map((d) => <option key={d._id} value={d.name}>{d.name}</option>)}
         </select>
       );
