@@ -559,6 +559,7 @@ export async function PATCH(req: Request) {
         ? updates.ids.filter((v: any) => typeof v === "string").slice(0, 500)
         : [];
       const assignee = String(updates?.assignedTo ?? "").trim();
+      let assigneeId = "";
       if (!ids.length)
         return NextResponse.json(
           { success: false, error: "Pick at least one lead" },
@@ -567,6 +568,7 @@ export async function PATCH(req: Request) {
 
       if (assignee) {
         const exists = await User.exists({ name: assignee });
+        if (exists) assigneeId = String(exists._id);
         if (!exists)
           return NextResponse.json(
             { success: false, error: `No user named "${assignee}"` },
@@ -574,13 +576,16 @@ export async function PATCH(req: Request) {
           );
       }
 
+      // Leads the assignee created themselves go straight to their dashboard
+      const createdByAssignee = [{ createdBy: assignee }, { createdById: assigneeId }];
+
       // Only touch leads whose assignee actually changes
       const res = await Inquiry.updateMany(
         {
           _id: { $in: ids },
           assignedTo: { $ne: assignee },
-          // leads that already have a status are handled below
-          ...(assignee ? { status: "Select" } : {}),
+          // other leads that already have a status are handled below
+          ...(assignee ? { $or: [{ status: "Select" }, ...createdByAssignee] } : {}),
         },
         {
           $set: { assignedTo: assignee, pendingFor: "" },
@@ -600,7 +605,13 @@ export async function PATCH(req: Request) {
       let resetCount = 0;
       if (assignee) {
         const reset = await Inquiry.updateMany(
-          { _id: { $in: ids }, assignedTo: { $ne: assignee }, status: { $ne: "Select" } },
+          {
+            _id: { $in: ids },
+            assignedTo: { $ne: assignee },
+            status: { $ne: "Select" },
+            createdBy: { $ne: assignee },
+            createdById: { $ne: assigneeId },
+          },
           {
             $set: { assignedTo: assignee, pendingFor: assignee },
             $push: {
@@ -668,7 +679,8 @@ export async function PATCH(req: Request) {
           { status: 403 }
         );
       } else {
-        if (nextAssignee && !(await User.exists({ name: nextAssignee }))) {
+        const assigneeUser = nextAssignee ? await User.exists({ name: nextAssignee }) : null;
+        if (nextAssignee && !assigneeUser) {
           return NextResponse.json(
             { success: false, error: `No user named "${nextAssignee}"` },
             { status: 400 }
@@ -678,8 +690,13 @@ export async function PATCH(req: Request) {
         // Reassigned to someone: the lead keeps its status but shows in their
         // Fresh Leads until they update the status themselves. A lead still
         // on "Select" is fresh anyway, so it needs no marker.
+        // A lead the assignee created themselves goes straight to their dashboard.
         const nextStatus = updates.status ?? previousStatus;
-        updates.pendingFor = nextAssignee && nextStatus !== "Select" ? nextAssignee : "";
+        const createdByAssignee =
+          (inquiry as any).createdBy === nextAssignee ||
+          (!!assigneeUser && (inquiry as any).createdById === String(assigneeUser._id));
+        updates.pendingFor =
+          nextAssignee && nextStatus !== "Select" && !createdByAssignee ? nextAssignee : "";
       }
     }
 

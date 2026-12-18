@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { InquiryDoc, SessionUser, UserDoc, ServiceCategory, hasOpenMeeting, draftKey } from "@/lib/types";
+import { InquiryDoc, SessionUser, UserDoc, ServiceCategory, hasOpenMeeting, draftKey, waitingOn } from "@/lib/types";
 import Sidebar from "@/components/Sidebar";
 import UpNextWidget from "@/components/up-next-widget";
 import InstallButton from "@/components/install-button";
@@ -590,7 +590,7 @@ export default function AdminClient() {
   // Fresh leads ("Select") stay off the dashboard until their status is updated.
   // A lead reassigned to me keeps its status but stays in my Fresh Leads until I update it.
   const inquiries = useMemo(
-    () => allInquiries.filter((i) => i.status !== "Select" && !(user && user.role !== "admin" && i.pendingFor === user.name)),
+    () => allInquiries.filter((i) => i.status !== "Select" && !(user && user.role !== "admin" && waitingOn(i, user) === user.name)),
     [allInquiries, user]
   );
   const [allUsers, setAllUsers] = useState<UserDoc[]>([]);
@@ -854,7 +854,7 @@ export default function AdminClient() {
   const pct = (n: number) => (n / (mainLeads.length || 1)) * 100;
   // Admin: unassigned leads. Business developer: leads reassigned to me that I haven't updated yet.
   const freshBadge = allInquiries.filter((i) =>
-    isAdmin ? !i.assignedTo : i.pendingFor === user.name || (i.status === "Select" && i.assignedTo === user.name)
+    isAdmin ? !i.assignedTo : waitingOn(i, user) === user.name || (i.status === "Select" && i.assignedTo === user.name)
   ).length;
   const goStatus = (status: string) => { patchA({ status }); setView("leads"); };
 

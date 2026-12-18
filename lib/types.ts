@@ -269,6 +269,20 @@ export interface UserDoc {
   tempPassword?: string;
 }
 
+/**
+ * Who still has to act on a reassigned lead (shows in their Fresh Leads), or "".
+ * A lead the assignee created themselves never waits: it goes to their dashboard.
+ */
+export const waitingOn = (
+  l: { pendingFor?: string; createdBy?: string; createdById?: string },
+  me?: { userId: string; name: string } | null
+): string => {
+  const who = l.pendingFor || "";
+  if (!who || who === l.createdBy) return "";
+  if (me && who === me.name && l.createdById === me.userId) return "";
+  return who;
+};
+
 export interface SessionUser {
   userId: string;
   name: string;

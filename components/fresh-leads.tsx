@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { InquiryDoc, SessionUser, UserDoc } from "@/lib/types";
+import { InquiryDoc, SessionUser, UserDoc, waitingOn } from "@/lib/types";
 import ChatModal from "@/components/ChatModal";
 import ManageLeadModal from "@/components/ManageLeadModal";
 import LeadForm from "@/components/LeadForm";
@@ -75,9 +75,9 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
   // A developer sees "Select" leads, plus leads reassigned to them that they haven't updated yet.
   const isFresh = (l: InquiryDoc) =>
     isAdmin
-      ? !l.assignedTo || l.status === "Select" || !!l.pendingFor
-      : l.status === "Select" || l.pendingFor === user?.name;
-  const waiting = (l: InquiryDoc) => !!l.assignedTo && (l.status === "Select" || !!l.pendingFor);
+      ? !l.assignedTo || l.status === "Select" || !!waitingOn(l)
+      : l.status === "Select" || waitingOn(l, user) === user?.name;
+  const waiting = (l: InquiryDoc) => !!l.assignedTo && (l.status === "Select" || !!waitingOn(l));
   const grid = isAdmin ? GRID_ADMIN : GRID;
 
   // Admins assign to anyone; business developers listed first
@@ -475,7 +475,7 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
                         <span className="truncate">{title(i)}</span>
                         {mine && (
                           <span className="shrink-0 rounded-full border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-800">
-                            {i.pendingFor === user.name ? "Reassigned to you" : "Assigned to you"}
+                            {waitingOn(i, user) === user.name ? "Reassigned to you" : "Assigned to you"}
                           </span>
                         )}
                         {isAdmin && waiting(i) && (

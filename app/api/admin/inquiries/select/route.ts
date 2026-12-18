@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { connectDB } from "@/lib/mongodb";
 import Inquiry from "@/lib/Inquiry";
 import { verifySession } from "@/lib/auth";
+import { waitingOn } from "@/lib/types";
 
 async function getSession() {
   const cookieStore = await cookies();
@@ -17,14 +18,19 @@ const ADMIN_QUERY = {
   $or: [
     { assignedTo: { $in: ["", null] } },
     { status: "Select" },
-    { pendingFor: { $nin: ["", null] } },
+    // reassigned and not started, unless the assignee created it
+    { pendingFor: { $nin: ["", null] }, $expr: { $ne: ["$pendingFor", "$createdBy"] } },
   ],
 };
 
 // Developer (Fresh Leads): "Select" leads, plus leads an admin reassigned to
 // them that they haven't updated the status of yet (they keep their status).
-const freshForDeveloper = (name: string) => ({
-  $or: [{ status: "Select" }, { pendingFor: name }],
+// A lead they created themselves goes to their dashboard instead.
+const freshForDeveloper = (name: string, userId: string) => ({
+  $or: [
+    { status: "Select" },
+    { pendingFor: name, createdBy: { $ne: name }, createdById: { $ne: userId } },
+  ],
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -69,10 +75,11 @@ export async function GET(req: Request) {
 
       // Only return it if it belongs on this list
       const o = one as any;
+      const waiting = waitingOn(o, session.role === "admin" ? null : session);
       const belongs =
         session.role === "admin"
-          ? !o.assignedTo || o.status === "Select" || !!o.pendingFor
-          : o.status === "Select" || o.pendingFor === session.name;
+          ? !o.assignedTo || o.status === "Select" || !!waiting
+          : o.status === "Select" || waiting === session.name;
       if (!belongs) {
         return NextResponse.json({ success: true, inquiries: [] });
       }
@@ -93,7 +100,7 @@ export async function GET(req: Request) {
           };
 
     const statusQuery =
-      session.role === "admin" ? ADMIN_QUERY : freshForDeveloper(session.name);
+      session.role === "admin" ? ADMIN_QUERY : freshForDeveloper(session.name, session.userId);
 
     const industry = url.searchParams.get("industry")?.trim();
     const query =
