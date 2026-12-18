@@ -579,11 +579,11 @@ export async function PATCH(req: Request) {
         {
           _id: { $in: ids },
           assignedTo: { $ne: assignee },
-          // leads already worked on are handled below (sent back to Fresh)
+          // leads that already have a status are handled below
           ...(assignee ? { status: "Select" } : {}),
         },
         {
-          $set: { assignedTo: assignee },
+          $set: { assignedTo: assignee, pendingFor: "" },
           $push: {
             auditLogs: {
               action: "Update",
@@ -595,18 +595,18 @@ export async function PATCH(req: Request) {
         }
       );
 
-      // A lead that already has a status goes back to Fresh Leads for the
-      // new assignee, and moves to their dashboard once they update it.
+      // A lead that already has a status keeps it, but shows in the new
+      // assignee's Fresh Leads until they update the status (pendingFor).
       let resetCount = 0;
       if (assignee) {
         const reset = await Inquiry.updateMany(
           { _id: { $in: ids }, assignedTo: { $ne: assignee }, status: { $ne: "Select" } },
           {
-            $set: { assignedTo: assignee, status: "Select" },
+            $set: { assignedTo: assignee, pendingFor: assignee },
             $push: {
               auditLogs: {
                 action: "Update",
-                details: `Assigned To: → "${assignee}" · Status: back to Fresh for the new assignee`,
+                details: `Assigned To: → "${assignee}" · in their Fresh Leads until they update the status`,
                 performedBy: session.name,
                 timestamp: new Date(),
               },
@@ -636,7 +636,9 @@ export async function PATCH(req: Request) {
 
     const previousStatus = inquiry.status;
     const previousAssignee = inquiry.assignedTo;
-    let resetToFresh = false;
+    const previousPendingFor = ((inquiry as any).pendingFor as string) || "";
+    // Server-managed: never taken from the client (the edit form sends the whole lead)
+    delete updates.pendingFor;
 
     // ── PERMISSIONS ────────────────────────────────────────────
     if (session.role !== "admin") {
@@ -673,16 +675,24 @@ export async function PATCH(req: Request) {
           );
         }
         updates.assignedTo = nextAssignee;
-        // Reassigned to someone: it goes back to Fresh Leads for them and
-        // moves to their dashboard once they update the status. If the admin
-        // picked a status in the same save, that choice wins.
-        const statusPicked =
-          updates.status !== undefined && updates.status !== previousStatus;
-        if (nextAssignee && !statusPicked && previousStatus !== "Select") {
-          updates.status = "Select";
-          resetToFresh = true;
-        }
+        // Reassigned to someone: the lead keeps its status but shows in their
+        // Fresh Leads until they update the status themselves. A lead still
+        // on "Select" is fresh anyway, so it needs no marker.
+        const nextStatus = updates.status ?? previousStatus;
+        updates.pendingFor = nextAssignee && nextStatus !== "Select" ? nextAssignee : "";
       }
+    }
+
+    // The new assignee updated the status: it leaves their Fresh Leads and
+    // moves to their dashboard.
+    if (
+      updates.pendingFor === undefined &&
+      previousPendingFor &&
+      previousPendingFor === session.name &&
+      updates.status !== undefined &&
+      updates.status !== previousStatus
+    ) {
+      updates.pendingFor = "";
     }
 
     // ✅ NEW — validate sourceName if provided
@@ -964,8 +974,7 @@ export async function PATCH(req: Request) {
       );
 
     const updatedStatus = updated.status;
-    // A reset to Fresh on reassignment is covered by the "assigned" notice
-    if (updatedStatus && updatedStatus !== previousStatus && !resetToFresh) {
+    if (updatedStatus && updatedStatus !== previousStatus) {
       after(() =>
         notifyStatusChanged(
           updated,

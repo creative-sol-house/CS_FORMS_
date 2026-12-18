@@ -11,10 +11,26 @@ async function getSession() {
   return verifySession(token);
 }
 
+// Admin ("Unassigned Leads"): every lead with no assignee, any status, plus
+// assigned leads the assignee hasn't started yet (shown under "Waiting").
+const ADMIN_QUERY = {
+  $or: [
+    { assignedTo: { $in: ["", null] } },
+    { status: "Select" },
+    { pendingFor: { $nin: ["", null] } },
+  ],
+};
+
+// Developer (Fresh Leads): "Select" leads, plus leads an admin reassigned to
+// them that they haven't updated the status of yet (they keep their status).
+const freshForDeveloper = (name: string) => ({
+  $or: [{ status: "Select" }, { pendingFor: name }],
+});
+
 // ─────────────────────────────────────────────────────────────
-// GET — list leads whose status is exactly "Select"
-//       Admin: all "Select" leads
-//       Developer: only assigned-to-me OR created-by-me "Select" leads
+// GET — Fresh Leads / Unassigned Leads
+//       Admin: see ADMIN_QUERY
+//       Developer: only assigned-to-me OR created-by-me fresh leads
 //       Supports ?focus=<id> for a single-lead lookup
 //       Supports ?industry=<name> to filter by industry
 // ─────────────────────────────────────────────────────────────
@@ -51,8 +67,13 @@ export async function GET(req: Request) {
         }
       }
 
-      // Only return it if it's actually a "Select" lead
-      if ((one as any).status !== "Select") {
+      // Only return it if it belongs on this list
+      const o = one as any;
+      const belongs =
+        session.role === "admin"
+          ? !o.assignedTo || o.status === "Select" || !!o.pendingFor
+          : o.status === "Select" || o.pendingFor === session.name;
+      if (!belongs) {
         return NextResponse.json({ success: true, inquiries: [] });
       }
 
@@ -71,8 +92,8 @@ export async function GET(req: Request) {
             ],
           };
 
-    // ── Status must be exactly "Select"
-    const statusQuery = { status: "Select" };
+    const statusQuery =
+      session.role === "admin" ? ADMIN_QUERY : freshForDeveloper(session.name);
 
     const industry = url.searchParams.get("industry")?.trim();
     const query =

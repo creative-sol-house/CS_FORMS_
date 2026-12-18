@@ -340,11 +340,6 @@ function LeadList({ leads, variant, c }: { leads: InquiryDoc[]; variant: Variant
     if (status === "Select" && !window.confirm(`Move ${leadTitle(i)} to Fresh Leads? It will leave the dashboard.`)) return;
     c.update(i._id, { status });
   };
-  // Reassigning a worked lead sends it to the new person's Fresh Leads
-  const setAssignee = (i: InquiryDoc, name: string) => {
-    if (name && i.status !== "Select" && !window.confirm(`Assign ${leadTitle(i)} to ${name}? It moves to their Fresh Leads until they update the status.`)) return;
-    c.update(i._id, { assignedTo: name });
-  };
   const StatusCell = ({ i }: { i: InquiryDoc }) => (
     <select value={i.status} onChange={(e) => setStatus(i, e.target.value)} aria-label={`Status of ${leadTitle(i)}`}
       className={`w-full min-w-0 text-[10px] border rounded-md p-1 focus:border-indigo-400 outline-none ${recent ? STATUS_PILL[i.status] || "bg-white border-stone-200" : "bg-white border-stone-200"}`}>
@@ -354,7 +349,7 @@ function LeadList({ leads, variant, c }: { leads: InquiryDoc[]; variant: Variant
   const Assigned = ({ i }: { i: InquiryDoc }) => {
     if (all && c.isAdmin)
       return (
-        <select value={i.assignedTo || ""} onChange={(e) => setAssignee(i, e.target.value)} className="w-full text-[10px] border border-stone-200 rounded-md p-1 bg-white outline-none">
+        <select value={i.assignedTo || ""} onChange={(e) => c.update(i._id, { assignedTo: e.target.value })} className="w-full text-[10px] border border-stone-200 rounded-md p-1 bg-white outline-none">
           <option value="">Unassigned</option>{c.developers.map((d) => <option key={d._id} value={d.name}>{d.name}</option>)}
         </select>
       );
@@ -592,8 +587,12 @@ export default function AdminClient() {
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState("");
   const [allInquiries, setInquiries] = useState<InquiryDoc[]>([]);
-  // Fresh leads ("Select") stay off the dashboard until their status is updated
-  const inquiries = useMemo(() => allInquiries.filter((i) => i.status !== "Select"), [allInquiries]);
+  // Fresh leads ("Select") stay off the dashboard until their status is updated.
+  // A lead reassigned to me keeps its status but stays in my Fresh Leads until I update it.
+  const inquiries = useMemo(
+    () => allInquiries.filter((i) => i.status !== "Select" && !(user && user.role !== "admin" && i.pendingFor === user.name)),
+    [allInquiries, user]
+  );
   const [allUsers, setAllUsers] = useState<UserDoc[]>([]);
   const [af, setAf] = useState<Filters>(EMPTY); // admin / total leads filters
   const [bf, setBf] = useState<Filters>(EMPTY); // business-developer dashboard filters
@@ -849,11 +848,13 @@ export default function AdminClient() {
   if (!user) return <LoginScreen onLogin={login} loading={loginLoading} error={loginError} />;
 
   const ctx: Ctx = { user, isAdmin, developers, users: allUsers, update: updateLead, chat: openChat, view: setSelected, remove, canEdit, edit: setEditingLead };
-  const title = isAdmin ? TITLES[tab] || "Dashboard Overview" : tab === "fresh-leads" || tab === "schedule" ? TITLES[tab] : "My Dashboard";
+  const title = isAdmin
+    ? (tab === "fresh-leads" ? "Unassigned Leads" : TITLES[tab]) || "Dashboard Overview"
+    : tab === "fresh-leads" || tab === "schedule" ? TITLES[tab] : "My Dashboard";
   const pct = (n: number) => (n / (mainLeads.length || 1)) * 100;
-  // Fresh leads waiting: assigned to me (business developer) or not yet assigned (admin)
+  // Admin: unassigned leads. Business developer: leads reassigned to me that I haven't updated yet.
   const freshBadge = allInquiries.filter((i) =>
-    i.status === "Select" && (isAdmin ? !i.assignedTo : i.assignedTo === user.name)
+    isAdmin ? !i.assignedTo : i.pendingFor === user.name || (i.status === "Select" && i.assignedTo === user.name)
   ).length;
   const goStatus = (status: string) => { patchA({ status }); setView("leads"); };
 
@@ -882,7 +883,7 @@ export default function AdminClient() {
   {tab !== "dashboard" && <Pill href="?tab=dashboard" icon={ICON.grid} label="Dashboard" />}
   {["dashboard", "leads"].includes(tab) && <Pill solid icon={ICON.plus} label="Add" onClick={() => openAdd()} />}
   <Pill href="?tab=schedule" tone="emerald" icon={ICON.calendar} label="Schedule" />
-  <Pill href="?tab=fresh-leads" tone="amber" icon={ICON.sun} label="Fresh Leads" badge={freshBadge} />
+  <Pill href="?tab=fresh-leads" tone="amber" icon={ICON.sun} label={isAdmin ? "Unassigned Leads" : "Fresh Leads"} badge={freshBadge} />
   <Pill href="/sol-ad-dash/my-analytics" icon={ICON.chart} label="My Analytics" />
   <div className="shrink-0"><InstallButton /></div>
 </div>

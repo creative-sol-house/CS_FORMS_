@@ -241,6 +241,8 @@ export interface InquiryDoc extends InquiryData {
   createdAt: string;
   updatedAt: string;
   assignedTo?: string;
+  /** Assignee who hasn't updated the status since it was reassigned to them */
+  pendingFor?: string;
   status: LeadStatus;
   notes: string;
   messages: ChatMessage[];

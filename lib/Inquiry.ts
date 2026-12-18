@@ -11,6 +11,7 @@ import {
 
 export interface IInquiry extends Omit<InquiryData, "scheduledFollowUp">, Document {
   assignedTo?: string;
+  pendingFor?: string;
   status: string;
   notes: string;
   messages: Array<{ text: string; sender: string; timestamp: Date; readBy: string[] }>;
@@ -194,6 +195,9 @@ sourceName: { type: String, trim: true, default: "Website Form" },
     subscribeUpdates: { type: Boolean, default: false },
 
     assignedTo: { type: String, trim: true, default: "" },
+    // Name of the assignee who hasn't updated the status since an admin
+    // reassigned this lead to them. Shows in their Fresh Leads until then.
+    pendingFor: { type: String, trim: true, default: "" },
 
     // ✅ UPDATED — added "Select" and "Reached Out", default is "Select"
   status: {

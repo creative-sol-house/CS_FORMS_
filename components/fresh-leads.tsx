@@ -70,6 +70,14 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
   const [editingLead, setEditingLead] = useState<InquiryDoc | null>(null);
 
   const isAdmin = user?.role === "admin";
+  const defaultScope: Scope = isAdmin ? "unassigned" : "all";
+  // Admin sees every unassigned lead, plus assigned ones the assignee hasn't started.
+  // A developer sees "Select" leads, plus leads reassigned to them that they haven't updated yet.
+  const isFresh = (l: InquiryDoc) =>
+    isAdmin
+      ? !l.assignedTo || l.status === "Select" || !!l.pendingFor
+      : l.status === "Select" || l.pendingFor === user?.name;
+  const waiting = (l: InquiryDoc) => !!l.assignedTo && (l.status === "Select" || !!l.pendingFor);
   const grid = isAdmin ? GRID_ADMIN : GRID;
 
   // Admins assign to anyone; business developers listed first
@@ -84,7 +92,9 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
       try {
         const res = await fetch("/api/auth/me", { cache: "no-store" });
         if (res.ok) {
-          setUser((await res.json()).user);
+          const me = (await res.json()).user;
+          setUser(me);
+          if (me?.role === "admin") setScope("unassigned");
           await loadLeads();
         }
       } catch {
@@ -190,11 +200,10 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
   };
 
   const updateLead = async (id: string, updates: any) => {
-    if (updates.status && updates.status !== "Select") setLeads((p) => p.filter((l) => l._id !== id));
     const json = await patch(id, updates);
     if (!json.success) return loadLeads();
     const updated = json.inquiry as InquiryDoc;
-    if ((updated as any).status !== "Select") {
+    if (!isFresh(updated)) {
       setLeads((p) => p.filter((l) => l._id !== id));
       if (selected?._id === id) setSelected(null);
       if (chatLead?._id === id) setChatLead(null);
@@ -234,11 +243,11 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
     const me = user?.name || "";
     return leads.filter((l: any) => {
       const t = new Date(l.createdAt).getTime();
-      if (l.status !== "Select" || t < from || t > to) return false;
+      if (!isFresh(l) || t < from || t > to) return false;
       if (f.industry && (l.industry || "") !== f.industry) return false;
       if (f.assignee && (l.assignedTo || "") !== f.assignee) return false;
       if (scope === "unassigned" && l.assignedTo) return false;
-      if (scope === "assigned" && !l.assignedTo) return false;
+      if (scope === "assigned" && !waiting(l)) return false;
       if (scope === "mine-assigned" && l.assignedTo !== me) return false;
       if (scope === "mine-created" && !(l.createdById === user?.userId || l.createdBy === me)) return false;
       return (
@@ -248,25 +257,33 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
         )
       );
     });
+    // isFresh only depends on user, which is listed
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leads, f, scope, user]);
 
-  const activeFilters = Object.values(f).filter(Boolean).length + (scope !== "all" ? 1 : 0);
+  const activeFilters = Object.values(f).filter(Boolean).length + (scope !== defaultScope ? 1 : 0);
 
   const stats = useMemo(() => {
     const me = user?.name || "";
-    const base = [
-      { label: "Waiting", value: leads.length, scope: "all" as Scope },
-      isAdmin
-        ? { label: "Unassigned", value: leads.filter((l) => !l.assignedTo).length, scope: "unassigned" as Scope }
-        : { label: "Assigned to me", value: leads.filter((l) => l.assignedTo === me).length, scope: "mine-assigned" as Scope },
+    type Stat = { label: string; value: number; scope?: Scope };
+    const base: Stat[] = isAdmin
+      ? [
+          { label: "Unassigned", value: leads.filter((l) => !l.assignedTo).length, scope: "unassigned" as Scope },
+          { label: "Waiting on assignee", value: leads.filter(waiting).length, scope: "assigned" as Scope },
+        ]
+      : [
+          { label: "Waiting", value: leads.length, scope: "all" as Scope },
+          { label: "Assigned to me", value: leads.filter((l) => l.assignedTo === me).length, scope: "mine-assigned" as Scope },
+        ];
+    base.push(
       { label: "New in 24h", value: leads.filter((l) => hoursOld(l.createdAt) < 24).length },
       { label: "Unread chats", value: leads.reduce((n, l) => n + unreadCountFor(l, me), 0) },
-    ];
+    );
     return base;
   }, [leads, user, isAdmin]);
 
   const scopes: [Scope, string][] = isAdmin
-    ? [["all", "All"], ["unassigned", "Unassigned"], ["assigned", "Assigned"]]
+    ? [["unassigned", "Unassigned"], ["assigned", "Waiting on assignee"], ["all", "All"]]
     : [["all", "All"], ["mine-assigned", "Assigned to me"], ["mine-created", "Created by me"]];
 
   const allPicked = filtered.length > 0 && filtered.every((l) => picked.has(l._id));
@@ -303,7 +320,7 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
               <button
                 key={s.label}
                 onClick={() => setScope(s.scope!)}
-                className={`px-4 py-2.5 text-left sm:px-6 transition-colors hover:bg-stone-50 ${scope === s.scope && s.scope !== "all" ? "bg-amber-50" : ""}`}
+                className={`px-4 py-2.5 text-left sm:px-6 transition-colors hover:bg-stone-50 ${scope === s.scope && s.scope !== defaultScope ? "bg-amber-50" : ""}`}
               >
                 {inner}
               </button>
@@ -361,7 +378,7 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
             )}
           </div>
           {activeFilters > 0 && (
-            <button onClick={() => { setF({ search: "", from: "", to: "", industry: "", assignee: "" }); setScope("all"); }} className="rounded-lg px-3 py-2 text-xs font-semibold text-indigo-600 hover:bg-indigo-50">
+            <button onClick={() => { setF({ search: "", from: "", to: "", industry: "", assignee: "" }); setScope(defaultScope); }} className="rounded-lg px-3 py-2 text-xs font-semibold text-indigo-600 hover:bg-indigo-50">
               Clear ({activeFilters})
             </button>
           )}
@@ -458,7 +475,12 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
                         <span className="truncate">{title(i)}</span>
                         {mine && (
                           <span className="shrink-0 rounded-full border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-800">
-                            Assigned to you
+                            {i.pendingFor === user.name ? "Reassigned to you" : "Assigned to you"}
+                          </span>
+                        )}
+                        {isAdmin && waiting(i) && (
+                          <span className="shrink-0 rounded-full border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-indigo-700">
+                            Not started
                           </span>
                         )}
                       </p>
@@ -535,13 +557,13 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
 
         {!loading && filtered.length === 0 && (
           <div className="px-4 py-14 text-center">
-            <p className="font-semibold text-stone-800">{activeFilters ? "No leads match these filters" : "No fresh leads"}</p>
+            <p className="font-semibold text-stone-800">{activeFilters ? "No leads match these filters" : isAdmin ? "No unassigned leads" : "No fresh leads"}</p>
             <p className="mt-1 text-sm text-stone-500">
               {activeFilters
                 ? "Try widening the dates or clearing the search."
                 : isAdmin
-                  ? "New leads show up here until they get a status. Assign them to someone from this list."
-                  : "New leads you create, and leads an admin assigns to you, show up here until they get a status."}
+                  ? "Every lead with nobody assigned shows up here, whatever its status. Assign them to someone from this list."
+                  : "New leads you create, and leads an admin assigns to you, show up here until you update their status."}
             </p>
           </div>
         )}
