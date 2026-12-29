@@ -30,7 +30,7 @@ const DEFAULT_INDUSTRIES = [
   "Telecommunications",
   "Travel & Tourism",
   "Professional Services",
-];
+].sort((a, b) => a.localeCompare(b));
 
 export default function IndustrySelect({ value, onChange, disabled }: Props) {
   const [input, setInput] = useState(value || "");

@@ -813,7 +813,7 @@ export default function AdminClient() {
 
   /* derived */
   const mainLeads = useMemo(() => inquiries.filter((i) => i.status !== "Select"), [inquiries]);
-  const industries = useMemo(() => Array.from(new Set(inquiries.map((i) => L(i).industry?.trim()).filter(Boolean) as string[])).sort(), [inquiries]);
+  const industries = useMemo(() => Array.from(new Set(inquiries.map((i) => L(i).industry?.trim()).filter(Boolean) as string[])).sort((a, b) => a.localeCompare(b)), [inquiries]);
   const creators = useMemo(() => Array.from(new Set(inquiries.map(creatorName).filter((c) => c !== "Unknown"))).sort(), [inquiries]);
   const filtered = useMemo(() => applyFilters(inquiries, af, user), [inquiries, af, user]);
   const bdFiltered = useMemo(() => applyFilters(inquiries, bf, user), [inquiries, bf, user]);

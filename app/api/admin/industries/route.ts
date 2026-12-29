@@ -14,7 +14,7 @@ async function getSession() {
 }
 
 // ─────────────────────────────────────────────────────────────
-// GET — ?q=<query>   → suggestions (exact first, similar flagged)
+// GET — ?q=<query>   → suggestions (exact first, then the rest A to Z)
 //       ?q=          → all industries (popularity-sorted)
 // ─────────────────────────────────────────────────────────────
 export async function GET(req: Request) {
@@ -84,7 +84,9 @@ export async function GET(req: Request) {
       // NOTE: no `rest` bucket — unrelated items are NOT returned when searching
     }
 
-    const ordered = [...exact, ...similar].slice(0, 20);
+    // Exact match stays on top; every other match is listed A to Z (no cut-off, the list scrolls)
+    similar.sort((a, b) => a.name.localeCompare(b.name));
+    const ordered = [...exact, ...similar];
 
     return NextResponse.json({
       success: true,

@@ -109,7 +109,7 @@ export default function LeadAnalysisPanel({
     const uniq = (fn: (l: any) => string | undefined) =>
       Array.from(new Set(leads.map(fn).filter((v): v is string => !!v && !!v.trim()))).sort();
     return {
-      industries: (data?.industries as string[]) || uniq((l) => l.industry),
+      industries: [...((data?.industries as string[]) || uniq((l) => l.industry))].sort((a, b) => a.localeCompare(b)),
       services: uniq((l) => l.serviceCategory),
       sources: uniq((l) => l.sourceName),
       assignees: uniq((l) => l.assignedTo),

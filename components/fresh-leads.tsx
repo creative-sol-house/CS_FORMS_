@@ -232,7 +232,7 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
   };
 
   const industryOptions = useMemo(
-    () => Array.from(new Set(leads.map((l) => ((l as any).industry || "").trim()).filter(Boolean))).sort() as string[],
+    () => Array.from(new Set(leads.map((l) => ((l as any).industry || "").trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b)) as string[],
     [leads]
   );
 
