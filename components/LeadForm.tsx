@@ -49,6 +49,7 @@ const SERVICES: { value: ServiceCategory; label: string; desc: string }[] = [
   { value: "Virtual Assistance",         label: "Virtual Assistance",         desc: "Admin and operations support" },
   { value: "Business Solutions",         label: "Business Solutions",         desc: "Process and growth strategy" },
   { value: "Hosting",                    label: "Hosting",                    desc: "Hosting plans and support" },
+  { value: "Production Houses",          label: "Production Houses",          desc: "Film, TV and video production" },
   { value: "Other",                      label: "Other",                      desc: "Anything else — describe it" },
 ];
 

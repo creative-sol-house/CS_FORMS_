@@ -44,6 +44,7 @@ const SERVICE_TABS: { value: ServiceFilter; label: string; short: string }[] = [
   { value: "Virtual Assistance", label: "Virtual Assistant", short: "VA" },
   { value: "Business Solutions", label: "Business Solutions", short: "Biz" },
   { value: "Hosting", label: "Hosting", short: "Host" },
+  { value: "Production Houses", label: "Production Houses", short: "Prod" },
   { value: "Other", label: "Other", short: "Other" },
 ];
 
