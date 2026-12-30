@@ -76,3 +76,19 @@ html { scroll-behavior: smooth; }
   border-radius: 9999px;
 }
 .slim-scroll::-webkit-scrollbar-thumb:hover { background: rgba(107, 33, 168, 0.5); }
+
+/* ====================== NOTES DIARY ====================== */
+/* Ruled paper: every row inside it is a multiple of --rule, so writing sits on the lines */
+.diary-ruled {
+  --rule: 28px;
+  line-height: var(--rule);
+  background-image:
+    linear-gradient(90deg, transparent 30px, rgba(220, 80, 80, 0.45) 30px, rgba(220, 80, 80, 0.45) 31px, transparent 31px),
+    repeating-linear-gradient(180deg, transparent 0, transparent calc(var(--rule) - 1px), rgba(90, 130, 180, 0.28) calc(var(--rule) - 1px), rgba(90, 130, 180, 0.28) var(--rule));
+}
+@keyframes diaryTurn {
+  from { opacity: 0.2; transform: perspective(1200px) rotateY(var(--turn, -18deg)); }
+  to   { opacity: 1; transform: none; }
+}
+.diary-turn { animation: diaryTurn 0.24s ease-out; }
+@media (prefers-reduced-motion: reduce) { .diary-turn { animation: none; } }

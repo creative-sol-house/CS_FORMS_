@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { cookies } from "next/headers";
 import { connectDB } from "@/lib/mongodb";
 import User from "@/lib/User";
@@ -76,13 +76,15 @@ export async function POST(req: Request) {
       profilePicture: profilePicture || "",
     });
 
-    // Fire welcome email (non-blocking failure)
-    try {
-const tpl = welcomeEmail(user.name, user.email, password);
-      await sendMail({ to: user.email, subject: tpl.subject, html: tpl.html });
-    } catch (mailErr) {
-      console.error("Welcome email failed:", mailErr);
-    }
+    // Welcome email (after the response, so the admin isn't kept waiting)
+    after(async () => {
+      try {
+        const tpl = welcomeEmail(user.name, user.email, password);
+        await sendMail({ to: user.email, subject: tpl.subject, html: tpl.html });
+      } catch (mailErr) {
+        console.error("Welcome email failed:", mailErr);
+      }
+    });
 
     return NextResponse.json({
       success: true,
@@ -159,12 +161,15 @@ export async function PATCH(req: Request) {
 
     // Send email when password was set
     if (plainPasswordForEmail && updatedUser) {
-      try {
-        const tpl = passwordChangedEmail(updatedUser.name, plainPasswordForEmail);
-        await sendMail({ to: updates.email || user.email, subject: tpl.subject, html: tpl.html });
-      } catch (mailErr) {
-        console.error("Password-changed email failed:", mailErr);
-      }
+      const sentPassword = plainPasswordForEmail;
+      after(async () => {
+        try {
+          const tpl = passwordChangedEmail(updatedUser.name, sentPassword);
+          await sendMail({ to: updates.email || user.email, subject: tpl.subject, html: tpl.html });
+        } catch (mailErr) {
+          console.error("Password-changed email failed:", mailErr);
+        }
+      });
     }
 
     return NextResponse.json({ success: true, message: "User updated successfully" });

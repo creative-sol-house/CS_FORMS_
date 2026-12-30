@@ -6,6 +6,9 @@ import User from "@/lib/User";
 import Inquiry from "@/lib/Inquiry";
 import { verifySession } from "@/lib/auth";
 
+// Only what the My Analytics page shows, sent once
+const LEAD_FIELDS = "fullName email phone status serviceCategory createdAt createdBy createdById assignedTo";
+
 export async function GET() {
   const cookieStore = await cookies();
   const token = cookieStore.get("session")?.value;
@@ -56,10 +59,12 @@ export async function GET() {
       Inquiry.find({
         $or: [{ createdById: uid }, { createdBy: uname }],
       })
+        .select(LEAD_FIELDS)
         .sort({ createdAt: -1 })
         .lean(),
 
       Inquiry.find({ assignedTo: uname })
+        .select(LEAD_FIELDS)
         .sort({ createdAt: -1 })
         .lean(),
     ]);
@@ -113,8 +118,6 @@ export async function GET() {
         conversionRate,
       },
       leads: allLeads,
-      createdLeads,
-      assignedLeads,
     });
   } catch (err: any) {
     console.error("My Analytics error:", err);

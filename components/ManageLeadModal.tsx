@@ -4,6 +4,8 @@ import { createPortal } from "react-dom";
 import { InquiryDoc, UserDoc, LeadAttachment, meetingState, MEETING_BADGE } from "@/lib/types";
 import CustomSelect from "./CustomSelect";
 import IndustrySelect from "./IndustrySelect";
+import LeadDiary, { DIARY_ICON, LeadPatch } from "./LeadDiary";
+import { diaryItems } from "@/lib/diary";
 
 /* ─────────────── Constants ─────────────── */
 const STATUS_OPTIONS = ["Select", "Reached Out", "Interested", "Pending", "Call Back", "Approved", "Not Interested"];
@@ -23,7 +25,7 @@ const HIDDEN_LEAD_FIELDS = new Set([
   "_id", "__v", "createdAt", "updatedAt",
   "fullName", "email", "phone", "clientType", "companyName", "designation",
   "consultantName", "preferredContactMethod", "preferredContactTime",
-  "status", "assignedTo", "notes", "messages", "auditLogs", "attachments",
+  "status", "assignedTo", "notes", "diary", "decisionMaker", "messages", "auditLogs", "attachments",
   "submissionLocation", "createdBy", "createdById", "consultantId",
   "leadCreatedAt", "source",
   "country", "location", "isInternationalClient", "clientRegion", "socialLinks",
@@ -407,6 +409,7 @@ function PrintSheet({ lead, attachments, creatorName, currentUser }: {
 }) {
   const l = lead as any;
   const sections = buildPrintSections(lead);
+  const notes = diaryItems(lead).reverse(); // oldest first on paper
   const images = attachments.filter(isImageFile);
   const others = attachments.filter((f) => !isImageFile(f));
 
@@ -492,7 +495,17 @@ function PrintSheet({ lead, attachments, creatorName, currentUser }: {
 
           <div className="pf-section">
             <div className="pf-section-header">Internal Consultation Notes</div>
-            <div className="pf-notes-box">{lead.notes?.trim() ? lead.notes : "No internal notes recorded."}</div>
+            <div className="pf-notes-box">
+              {lead.decisionMaker && <div><strong>Decision maker:</strong> {lead.decisionMaker}</div>}
+              {notes.map((n) => (
+                <div key={n.key} style={{ marginBottom: 6 }}>
+                  <strong>{[n.at && new Date(n.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }), n.author].filter(Boolean).join(" · ")}</strong>
+                  {n.maker && <div style={{ textDecoration: "underline" }}>{n.maker}</div>}
+                  <div>{n.text}</div>
+                </div>
+              ))}
+              {!notes.length && "No internal notes recorded."}
+            </div>
           </div>
 
           <div className="pf-signatures">
@@ -511,11 +524,13 @@ function PrintSheet({ lead, attachments, creatorName, currentUser }: {
 
 /* ─────────────── Main modal ─────────────── */
 export default function ManageLeadModal({
-  lead, onClose, onUpdate, onDelete, developers, isAdmin, currentUser, canEdit, canDelete, onEdit,
+  lead, onClose, onUpdate, onPatch, onDelete, developers, isAdmin, currentUser, canEdit, canDelete, onEdit,
 }: {
   lead: InquiryDoc;
   onClose: () => void;
   onUpdate: (updates: any) => void;
+  /** The diary saves itself; this puts the saved fields into the parent's copy of the lead */
+  onPatch: (patch: LeadPatch) => void;
   onDelete: () => void;
   developers: UserDoc[];
   isAdmin: boolean;
@@ -525,8 +540,6 @@ export default function ManageLeadModal({
   onEdit: () => void;
 }) {
   const l = lead as any;
-  const [notes, setNotes] = useState(lead.notes || "");
-  const [savingNotes, setSavingNotes] = useState(false);
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [industry, setIndustry] = useState<string>(l.industry || "");
   const [savingIndustry, setSavingIndustry] = useState(false);
@@ -534,17 +547,6 @@ export default function ManageLeadModal({
 
   // keep local mirrors in sync when the parent refreshes (e.g. via SSE)
   useEffect(() => setIndustry(l.industry || ""), [l.industry]);
-  useEffect(() => setNotes(lead.notes || ""), [lead.notes]);
-
-  const saveNotes = async () => {
-    if (notes.trim() === (lead.notes || "").trim()) return;
-    setSavingNotes(true);
-    try {
-      await onUpdate({ notes: notes.trim() });
-    } finally {
-      setSavingNotes(false);
-    }
-  };
 
   // Server returns 409-style `needsConfirmation` when a similar industry exists; retry with force.
   const saveIndustry = async (value: string) => {
@@ -814,7 +816,7 @@ export default function ManageLeadModal({
                     <div className="border-t border-stone-200 bg-stone-50/50 max-h-72 overflow-y-auto">
                       {logs.length === 0 && <p className="p-4 text-sm text-stone-400">No activity recorded yet.</p>}
                       {logs.map((log, i) => {
-                        const isNote = log.action === "Note";
+                        const isNote = log.action.startsWith("Note");
                         return (
                           <div key={i} className="flex gap-3 sm:gap-4 p-3 sm:p-4 border-b border-stone-100 last:border-0 hover:bg-white transition-colors">
                             <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 border shadow-sm ${isNote ? "bg-emerald-50 border-emerald-200" : "bg-indigo-50 border-indigo-200"}`}>
@@ -885,20 +887,12 @@ export default function ManageLeadModal({
                   </div>
 
                   <div className="pt-4 border-t border-stone-100">
-                    <Label>Internal Notes</Label>
-                    <textarea
-                      className="w-full p-3 border border-stone-200 rounded-xl text-sm text-black focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none h-32 resize-none leading-relaxed bg-stone-50 transition-shadow"
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      placeholder="Add private notes about this lead..."
-                    />
-                    <button
-                      onClick={saveNotes}
-                      disabled={savingNotes || notes.trim() === (lead.notes || "").trim()}
-                      className="mt-2 w-full py-2.5 bg-indigo-600 text-white text-xs font-bold rounded-xl hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-colors"
-                    >
-                      {savingNotes ? "Saving..." : "Save Note"}
-                    </button>
+                    <h3 className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                      <Icon d={DIARY_ICON} className="w-4 h-4 text-amber-600" /> Notes diary
+                    </h3>
+                    <div className="slim-scroll max-h-[70vh] overflow-y-auto">
+                      <LeadDiary key={lead._id} lead={lead} currentUser={currentUser} isAdmin={isAdmin} onPatch={onPatch} />
+                    </div>
                   </div>
                 </div>
               </aside>
@@ -927,4 +921,4 @@ export default function ManageLeadModal({
       </PrintPortal>
     </>
   );
-}
+}

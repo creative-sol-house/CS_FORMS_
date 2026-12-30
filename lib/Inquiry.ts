@@ -7,6 +7,7 @@ import {
   LeadAttachment,
   LeadSourceName,
   ALL_SERVICES,
+  DECISION_MAKER_TYPES,
 } from "./types";
 
 export interface IInquiry extends Omit<InquiryData, "scheduledFollowUp">, Document {
@@ -14,6 +15,8 @@ export interface IInquiry extends Omit<InquiryData, "scheduledFollowUp">, Docume
   pendingFor?: string;
   status: string;
   notes: string;
+  diary?: Array<{ _id: mongoose.Types.ObjectId; text: string; maker?: string; author: string; authorId: string; at: Date; editedAt?: Date }>;
+  decisionMaker?: string;
   messages: Array<{ text: string; sender: string; timestamp: Date; readBy: string[] }>;
   communicationMode?: string;
   onsiteAddress?: string;
@@ -69,6 +72,16 @@ const MessageSchema = new Schema(
   },
   { _id: true }
 );
+
+// One dated note in the lead's diary
+const DiaryEntrySchema = new Schema({
+  text: { type: String, required: true, trim: true, maxlength: 4000 },
+  maker: { type: String, trim: true }, // decision maker type, the note's heading
+  author: { type: String, required: true, trim: true },
+  authorId: { type: String, required: true, trim: true },
+  at: { type: Date, default: Date.now },
+  editedAt: { type: Date },
+});
 
 // ✅ NEW SUB-SCHEMA — next scheduled call
 const ScheduledFollowUpSchema = new Schema(
@@ -214,7 +227,10 @@ sourceName: { type: String, trim: true, default: "Website Form" },
   default: "Select",
 },
 
+    // Written before the diary existed; new notes go in `diary`
     notes: { type: String, default: "" },
+    diary: { type: [DiaryEntrySchema], default: [] },
+    decisionMaker: { type: String, enum: ["", ...DECISION_MAKER_TYPES], default: "" },
 
     messages: { type: [MessageSchema], default: [] },
 
@@ -229,6 +245,7 @@ sourceName: { type: String, trim: true, default: "Website Form" },
         details: { type: String },
         performedBy: { type: String, required: true },
         timestamp: { type: Date, default: Date.now },
+        ref: { type: String }, // diary entry this line belongs to
       },
     ],
     submissionLocation: { type: SubmissionLocationSchema, default: {} },

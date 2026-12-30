@@ -361,7 +361,7 @@ export default function LeadForm({
               "_id", "__v", "createdAt", "updatedAt", "auditLogs",
               "messages", "attachments", "submissionLocation", "followUps",
               "createdBy", "createdById", "consultantId", "consultantName",
-              "status", "notes", "assignedTo", "leadCreatedAt",
+              "status", "notes", "diary", "decisionMaker", "assignedTo", "leadCreatedAt",
               "isInternationalClient", "clientRegion",
               "scheduledFollowUp", // handled separately below
             ].includes(k)

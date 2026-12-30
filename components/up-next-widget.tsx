@@ -292,7 +292,7 @@ function ConfirmDoneModal({
   if (typeof document === "undefined") return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-end justify-center p-0 sm:items-center sm:p-6" role="dialog" aria-modal="true" aria-labelledby="done-title">
+    <div className="fixed inset-0 z-100 flex items-end justify-center p-0 sm:items-center sm:p-6" role="dialog" aria-modal="true" aria-labelledby="done-title">
       <div
         className="absolute inset-0 bg-stone-950/55 backdrop-blur-sm"
         onClick={() => phase !== "saving" && onCancel()}

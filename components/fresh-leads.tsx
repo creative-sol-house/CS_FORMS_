@@ -5,6 +5,9 @@ import { InquiryDoc, SessionUser, UserDoc, waitingOn } from "@/lib/types";
 import ChatModal from "@/components/ChatModal";
 import ManageLeadModal from "@/components/ManageLeadModal";
 import LeadForm from "@/components/LeadForm";
+import { createLeadSync } from "@/lib/lead-sync";
+import { useListWindow } from "@/lib/use-list-window";
+import { DIARY_ICON, DiaryModal, LeadPatch } from "@/components/LeadDiary";
 
 const POLL_MS = 45_000; // same rhythm as the dashboard, only while the tab is visible
 
@@ -48,15 +51,15 @@ const Icon = ({ d, className = "w-4 h-4" }: { d: string; className?: string }) =
 const GRID = "lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.1fr)_minmax(0,1.3fr)_64px_140px_124px] lg:items-center lg:gap-3";
 const GRID_ADMIN = "lg:grid lg:grid-cols-[28px_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.1fr)_minmax(0,1.3fr)_64px_140px_124px] lg:items-center lg:gap-3";
 
-export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc[] }) {
-  const [user, setUser] = useState<SessionUser | null>(null);
+export default function FreshLeadsPage({ me, assignees = [] }: { me: SessionUser; assignees?: UserDoc[] }) {
+  const [user, setUser] = useState<SessionUser | null>(me);
   const [checking, setChecking] = useState(true);
   const [loading, setLoading] = useState(false);
   const [leads, setLeads] = useState<InquiryDoc[]>([]);
   const [error, setError] = useState("");
 
   const [f, setF] = useState({ search: "", from: "", to: "", industry: "", assignee: "" });
-  const [scope, setScope] = useState<Scope>("all");
+  const [scope, setScope] = useState<Scope>(me.role === "admin" ? "unassigned" : "all");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [bulkTo, setBulkTo] = useState("");
   const [assigning, setAssigning] = useState(false);
@@ -65,6 +68,7 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
 
   const [selected, setSelected] = useState<InquiryDoc | null>(null);
   const [chatLead, setChatLead] = useState<InquiryDoc | null>(null);
+  const [diaryLead, setDiaryLead] = useState<InquiryDoc | null>(null);
   
   // 👈 Added missing state for editing
   const [editingLead, setEditingLead] = useState<InquiryDoc | null>(null);
@@ -90,13 +94,7 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch("/api/auth/me", { cache: "no-store" });
-        if (res.ok) {
-          const me = (await res.json()).user;
-          setUser(me);
-          if (me?.role === "admin") setScope("unassigned");
-          await loadLeads();
-        }
+        await loadLeads();
       } catch {
       } finally {
         setChecking(false);
@@ -105,19 +103,23 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const [sync] = useState(() => createLeadSync("/api/admin/inquiries/select"));
+  const leadsRef = useRef(leads);
+  useEffect(() => { leadsRef.current = leads; }, [leads]);
+
+  // quiet = background refresh, which only downloads what changed
   const loadLeads = async (quiet = false) => {
     if (!quiet) setLoading(true);
     if (!quiet) setError("");
     try {
-      const res = await fetch("/api/admin/inquiries/select", { cache: "no-store" });
+      const res = quiet ? await sync.changes(() => leadsRef.current) : await sync.full();
       if (res.status === 401) return setUser(null);
-      const json = await res.json();
-      if (json.success) {
-        const list: InquiryDoc[] = json.inquiries || [];
+      const list = res.leads;
+      if (list) {
         setLeads(list);
         // drop picks for leads that are no longer fresh
         setPicked((p) => (p.size ? new Set([...p].filter((id) => list.some((l) => l._id === id))) : p));
-      } else if (!quiet) setError(json.error || "Failed to load fresh leads");
+      } else if (!quiet) setError(res.error || "Failed to load fresh leads");
     } catch (e: any) {
       if (!quiet) setError(e.message || "Network error");
     } finally {
@@ -200,7 +202,9 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
   };
 
   const updateLead = async (id: string, updates: any) => {
-    const json = await patch(id, updates);
+    // Show a status change right away; a failed save reloads the list below
+    if (updates.status) setLeads((p) => p.map((l) => (l._id === id ? { ...l, status: updates.status } : l)));
+    const json = await patch(id, updates).catch(() => ({ success: false }));
     if (!json.success) return loadLeads();
     const updated = json.inquiry as InquiryDoc;
     if (!isFresh(updated)) {
@@ -211,6 +215,14 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
     }
     setLeads((p) => p.map((l) => (l._id === id ? updated : l)));
     if (selected?._id === id) setSelected(updated);
+  };
+
+  // The diary saves itself; put the saved fields into every copy of the lead
+  const patchLead = (id: string, patch: LeadPatch) => {
+    const merge = (l: InquiryDoc | null) => (l?._id === id ? { ...l, ...patch } : l);
+    setLeads((p) => p.map((l) => (l._id === id ? { ...l, ...patch } : l)));
+    setSelected(merge);
+    setDiaryLead(merge);
   };
 
   const openChat = async (lead: InquiryDoc) => {
@@ -260,6 +272,8 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
     // isFresh only depends on user, which is listed
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leads, f, scope, user]);
+
+  const { count, endRef } = useListWindow(filtered.length);
 
   const activeFilters = Object.values(f).filter(Boolean).length + (scope !== defaultScope ? 1 : 0);
 
@@ -363,7 +377,7 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
               onChange={(e) => setFilter("search", e.target.value)}
             />
           </div>
-          <div className={`grid grid-cols-2 gap-2 ${isAdmin ? "sm:grid-cols-4 lg:w-[44rem]" : "sm:grid-cols-3 lg:w-[34rem]"}`}>
+          <div className={`grid grid-cols-2 gap-2 ${isAdmin ? "sm:grid-cols-4 lg:w-176" : "sm:grid-cols-3 lg:w-136"}`}>
             <input aria-label="From date" type="date" value={f.from} onChange={(e) => setFilter("from", e.target.value)} className={field} />
             <input aria-label="To date" type="date" value={f.to} onChange={(e) => setFilter("to", e.target.value)} className={field} />
             <select aria-label="Industry" value={f.industry} onChange={(e) => setFilter("industry", e.target.value)} className={`${field} col-span-2 sm:col-span-1`}>
@@ -440,7 +454,7 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
           {loading && leads.length === 0 &&
             Array.from({ length: 4 }).map((_, k) => <li key={k} className="h-16 animate-pulse bg-stone-50" />)}
 
-          {filtered.map((i: any) => {
+          {filtered.slice(0, count).map((i: any) => {
             const unread = unreadCountFor(i, user.name);
             const mine = !isAdmin && i.assignedTo === user.name;
             return (
@@ -542,6 +556,9 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
                     <IconButton label="Chat" badge={unread > 0} onClick={() => openChat(i)}>
                       <Icon d={ICONS.chat} />
                     </IconButton>
+                    <IconButton label="Diary" onClick={() => setDiaryLead(i)}>
+                      <Icon d={DIARY_ICON} />
+                    </IconButton>
                     <IconButton label="View" onClick={() => setSelected(i)}>
                       <Icon d={ICONS.eye} />
                     </IconButton>
@@ -554,6 +571,7 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
             );
           })}
         </ul>
+        <div ref={endRef} />
 
         {!loading && filtered.length === 0 && (
           <div className="px-4 py-14 text-center">
@@ -578,6 +596,7 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
           lead={selected}
           onClose={() => setSelected(null)}
           onUpdate={(updates) => updateLead(selected._id, updates)}
+          onPatch={(p) => patchLead(selected._id, p)}
           onDelete={() => {}}
           developers={people}
           isAdmin={isAdmin}
@@ -608,6 +627,17 @@ export default function FreshLeadsPage({ assignees = [] }: { assignees?: UserDoc
         />
       )}
 
+      {diaryLead && (
+        <DiaryModal
+          lead={diaryLead}
+          title={title(diaryLead)}
+          currentUser={user.name}
+          isAdmin={isAdmin}
+          onPatch={(p) => patchLead(diaryLead._id, p)}
+          onClose={() => setDiaryLead(null)}
+        />
+      )}
+
       {chatLead && (
         <ChatModal
           lead={chatLead}
@@ -635,4 +665,4 @@ function IconButton({
       {badge && <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white" />}
     </button>
   );
-}
+}

@@ -67,11 +67,36 @@ export type LeadSourceName =
   | "Google Ads"
   | "Other";
 
+/** The service whose leads record a decision maker, and the choices offered. */
+export const DECISION_MAKER_SERVICE: ServiceCategory = "Production Houses";
+export const DECISION_MAKER_TYPES = [
+  "Owner",
+  "Producer",
+  "Director",
+  "Production Manager",
+  "Marketing Head",
+  "Other",
+] as const;
+
+/** One dated note in a lead's diary. */
+export interface DiaryEntry {
+  _id: string;
+  text: string;
+  /** Decision maker type the note is about: shown as its heading */
+  maker?: string;
+  author: string;
+  authorId: string;
+  at: string;
+  editedAt?: string;
+}
+
 export interface AuditLog {
   action: string;
   details?: string;
   performedBy: string;
   timestamp: string;
+  /** Diary entry this line belongs to. Notes from before the diary have none. */
+  ref?: string;
 }
 
 export interface SubmissionLocation {
@@ -245,7 +270,10 @@ export interface InquiryDoc extends InquiryData {
   /** Assignee who hasn't updated the status since it was reassigned to them */
   pendingFor?: string;
   status: LeadStatus;
+  /** Notes written before the diary existed (read-only, shown inside the diary) */
   notes: string;
+  diary?: DiaryEntry[];
+  decisionMaker?: string;
   messages: ChatMessage[];
   communicationMode?: CommunicationMode;
   onsiteAddress?: string;

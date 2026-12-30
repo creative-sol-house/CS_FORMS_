@@ -19,6 +19,7 @@ import {
 } from "@/lib/mailer";
 import cloudinary from "cloudinary";
 import { buildFieldDiffs, diffAttachments } from "@/lib/auditDiff";
+import { listLeads } from "@/lib/lead-list";
 import { getIndustrySuggestions, findIndustryConflict } from "@/lib/industry";
 
 async function getSession() {
@@ -122,6 +123,7 @@ function normalizeSourceLink(raw: any): string {
 // ─────────────────────────────────────────────────────────────
 // GET — list leads (admin) / list assigned-or-created leads (developer)
 //       Supports ?focus=<id> to return a single lead (fast poll)
+//       Supports ?since=<time> to return only what changed (see lib/lead-list.ts)
 //       Supports ?industries=<q> for industry autocomplete
 //       Supports ?industry=<name> to filter leads by industry
 //       Leads with status "Select" are excluded from the list.
@@ -196,11 +198,8 @@ export async function GET(req: Request) {
             $and: [baseQuery, notSelectQuery],
           };
 
-    const inquiries = await Inquiry.find(query)
-      .sort({ createdAt: -1 })
-      .lean();
-
-    return NextResponse.json({ success: true, inquiries });
+    const list = await listLeads(query, url.searchParams.get("since"));
+    return NextResponse.json({ success: true, ...list });
   } catch (err: any) {
     return NextResponse.json(
       { success: false, error: err.message },
@@ -315,6 +314,7 @@ export async function POST(req: Request) {
       status: "Select",
 
       notes: "",
+      diary: [],
       messages: [],
       attachments: Array.isArray(body.attachments) ? body.attachments : [],
       leadCreatedAt,
@@ -400,17 +400,19 @@ export async function POST(req: Request) {
       console.error("GlobalIndustry sync (POST) failed:", e);
     }
 
-    // ── Email every admin
-    try {
-      const admins = await User.find({ role: "admin" }).lean();
-      for (const admin of admins) {
-        if (!admin.email) continue;
-        const tpl = leadCreatedByDeveloperEmail(admin.name, session.name, lead);
-        await sendMail({ to: admin.email, subject: tpl.subject, html: tpl.html });
+    // ── Email every admin (after the response, so saving a lead doesn't wait for the mail server)
+    after(async () => {
+      try {
+        const admins = await User.find({ role: "admin" }).lean();
+        for (const admin of admins) {
+          if (!admin.email) continue;
+          const tpl = leadCreatedByDeveloperEmail(admin.name, session.name, lead);
+          await sendMail({ to: admin.email, subject: tpl.subject, html: tpl.html });
+        }
+      } catch (mailErr) {
+        console.error("Admin notify email failed:", mailErr);
       }
-    } catch (mailErr) {
-      console.error("Admin notify email failed:", mailErr);
-    }
+    });
 
     return NextResponse.json({ success: true, inquiry: lead });
   } catch (err: any) {
@@ -809,6 +811,8 @@ export async function PATCH(req: Request) {
     delete updates.consultantId;
     delete updates.auditLogs;
     delete updates.messages;
+    delete updates.diary; // written only by /api/admin/inquiries/diary
+    delete updates.decisionMaker;
     delete updates.createdAt;
     delete updates.updatedAt;
     delete updates.__v;

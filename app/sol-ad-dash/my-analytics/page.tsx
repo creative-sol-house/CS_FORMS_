@@ -7,6 +7,7 @@ import {
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
 } from "recharts";
 import { ALL_SERVICES } from "@/lib/types";
+import { useListWindow } from "@/lib/use-list-window";
 
 // ── Constants ───────────────────────────────────────────────
 const COLORS = ["#4f46e5", "#0d9488", "#d97706", "#64748b", "#7c3aed", "#be185d"];
@@ -95,8 +96,6 @@ type ApiResponse = {
   me: Me;
   stats: Stats;
   leads: any[];
-  createdLeads: any[];
-  assignedLeads: any[];
   error?: string;
 };
 
@@ -215,6 +214,7 @@ export default function MyAnalyticsPage() {
     }
     return rows;
   }, [leads, me, search, statusFilter, sourceFilter, serviceFilter, month, dateFrom, dateTo, classifyLead]);
+  const { count, endRef } = useListWindow(filteredLeads.length);
 
   // ── Summary over filtered leads ───────────────────────
   const summary = useMemo(() => {
@@ -610,7 +610,7 @@ export default function MyAnalyticsPage() {
           <ul className="md:hidden divide-y divide-stone-100">
             {filteredLeads.length === 0 ? (
               <li><EmptyRows onClear={activeFilterCount > 0 ? clearFilters : undefined} /></li>
-            ) : filteredLeads.map((l) => {
+            ) : filteredLeads.slice(0, count).map((l) => {
               const source = classifyLead(l);
               const assignedElsewhere = source === "Created" && l.assignedTo && l.assignedTo !== me.name;
 
@@ -666,7 +666,7 @@ export default function MyAnalyticsPage() {
                       <EmptyRows onClear={activeFilterCount > 0 ? clearFilters : undefined} />
                     </td>
                   </tr>
-                ) : filteredLeads.map((l) => {
+                ) : filteredLeads.slice(0, count).map((l) => {
                   const source = classifyLead(l);
                   const assignedElsewhere = source === "Created" && l.assignedTo && l.assignedTo !== me.name;
 
@@ -700,6 +700,7 @@ export default function MyAnalyticsPage() {
               </tbody>
             </table>
           </div>
+          <div ref={endRef} />
         </div>
       </div>
     </div>

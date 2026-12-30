@@ -44,6 +44,8 @@ export async function POST(req: Request) {
       status: "Select" as const,
       assignedTo: "",
       notes: "",
+      diary: [],
+      decisionMaker: "",
       messages: [],
       attachments: Array.isArray(body.attachments) ? body.attachments : [],
       submissionLocation,
@@ -92,25 +94,27 @@ export async function POST(req: Request) {
       notifyLeadCreated(doc, "public-form", "Website Form", true)
     );
 
-    // ── Notify every admin (non-blocking)
-    try {
-      const admins = await User.find({ role: "admin" }).lean();
-      for (const admin of admins) {
-        if (!admin.email) continue;
-        const tpl = leadCreatedByDeveloperEmail(
-          admin.name,
-          "Website Form",
-          doc
-        );
-        await sendMail({
-          to: admin.email,
-          subject: tpl.subject,
-          html: tpl.html,
-        });
+    // ── Email every admin (after the response, so the visitor isn't kept waiting)
+    after(async () => {
+      try {
+        const admins = await User.find({ role: "admin" }).lean();
+        for (const admin of admins) {
+          if (!admin.email) continue;
+          const tpl = leadCreatedByDeveloperEmail(
+            admin.name,
+            "Website Form",
+            doc
+          );
+          await sendMail({
+            to: admin.email,
+            subject: tpl.subject,
+            html: tpl.html,
+          });
+        }
+      } catch (mailErr) {
+        console.error("Admin notify email failed:", mailErr);
       }
-    } catch (mailErr) {
-      console.error("Admin notify email failed:", mailErr);
-    }
+    });
 
     return NextResponse.json({ success: true, id: doc._id });
   } catch (err: any) {

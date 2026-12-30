@@ -188,8 +188,8 @@ function MeetingRow({
 
 /* ───────────────────────── main ───────────────────────── */
 
-export default function SchedulePage() {
-  const [user, setUser] = useState<SessionUser | null>(null);
+export default function SchedulePage({ me }: { me: SessionUser }) {
+  const [user, setUser] = useState<SessionUser | null>(me);
   const [checking, setChecking] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -229,11 +229,7 @@ export default function SchedulePage() {
   useEffect(() => {
     (async () => {
       try {
-        const me = await fetch("/api/auth/me", { cache: "no-store" });
-        if (me.ok) {
-          setUser((await me.json()).user);
-          await loadSchedule();
-        }
+        await loadSchedule();
       } catch {}
       finally {
         setChecking(false);
@@ -472,6 +468,11 @@ export default function SchedulePage() {
           lead={selected}
           onClose={() => setSelected(null)}
           onUpdate={(updates) => updateLead(selected._id, updates)}
+          onPatch={(patch) => {
+            const id = selected._id;
+            setLeads((p) => p.map((l) => (l._id === id ? { ...l, ...patch } : l)));
+            setSelected((p) => (p?._id === id ? { ...p, ...patch } : p));
+          }}
           onDelete={() => {}}
           developers={[]}
           isAdmin={isAdmin}
@@ -661,7 +662,7 @@ function CalendarView({
                 onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onPickDay(d)}
                 className={`min-h-14 sm:min-h-28 border-b border-r border-stone-100 p-1 sm:p-1.5 flex flex-col gap-1 cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 ${
                   inMonth ? "bg-white hover:bg-indigo-50/40" : "bg-stone-50/50 hover:bg-stone-50"
-                } ${picked ? "!bg-indigo-50/70 ring-2 ring-inset ring-indigo-300" : ""}`}
+                } ${picked ? "bg-indigo-50/70! ring-2 ring-inset ring-indigo-300" : ""}`}
               >
                 <div className="flex items-center justify-between">
                   <span
@@ -766,4 +767,4 @@ function Group({
       )}
     </section>
   );
-}
+}

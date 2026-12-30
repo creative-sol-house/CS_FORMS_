@@ -1,4 +1,5 @@
 "use client";
+import { diaryItems, groupByDay } from "@/lib/diary";
 import { useEffect, useMemo, useState } from "react";
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
@@ -1045,6 +1046,7 @@ function LeadDrilldownDrawer({
 function LeadDataView({ lead }: { lead: any }) {
   const intl = lead.isInternationalClient || (lead.country && lead.country !== "Pakistan");
   const regionLabel = lead.clientRegion || (intl ? "International" : "Local");
+  const notes = diaryItems(lead);
 
   return (
     <div className="space-y-3">
@@ -1165,11 +1167,21 @@ function LeadDataView({ lead }: { lead: any }) {
         <Row label="Additional Notes" value={lead.additionalNotes} />
       </DataSection>
 
-      {lead.notes && (
-        <DataSection title="Internal Notes">
-          <div className="text-[13px] text-stone-800 whitespace-pre-wrap leading-relaxed bg-amber-50 border border-amber-200 rounded-md p-3">
-            {lead.notes}
-          </div>
+      {(notes.length > 0 || lead.decisionMaker) && (
+        <DataSection title="Notes Diary">
+          <Row label="Decision Maker" value={lead.decisionMaker} />
+          {groupByDay(notes).map((g) => (
+            <div key={g.day || "earlier"} className="mt-2">
+              <p className="mb-1 text-[11px] font-bold text-stone-600">{g.label}</p>
+              {g.items.map((n) => (
+                <div key={n.key} className="mb-1.5 text-[13px] text-stone-800 whitespace-pre-wrap break-words leading-relaxed bg-amber-50 border border-amber-200 rounded-md p-3">
+                  {n.author && <span className="block text-[11px] font-semibold text-stone-500">{n.author}</span>}
+                  {n.maker && <span className="block font-bold underline underline-offset-2">{n.maker}</span>}
+                  {n.text}
+                </div>
+              ))}
+            </div>
+          ))}
         </DataSection>
       )}
 

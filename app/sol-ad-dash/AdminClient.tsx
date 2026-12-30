@@ -8,6 +8,8 @@ import UpNextWidget from "@/components/up-next-widget";
 import InstallButton from "@/components/install-button";
 import EnableNotifications from "@/components/EnableNotifications";
 import { disablePush } from "@/lib/push-client";
+import { createLeadSync } from "@/lib/lead-sync";
+import { useIsDesktop, useListWindow } from "@/lib/use-list-window";
 import dynamic from "next/dynamic";
 
 // Loaded only when first shown, to keep the first page load small
@@ -17,6 +19,7 @@ const LeadAnalysisPanel = dynamic(() => import("@/components/LeadAnalysisPanel")
 const ManageLeadModal = dynamic(() => import("@/components/ManageLeadModal"));
 const ChatModal = dynamic(() => import("@/components/ChatModal"));
 const LeadForm = dynamic(() => import("@/components/LeadForm"));
+const DiaryModal = dynamic(() => import("@/components/LeadDiary").then((m) => m.DiaryModal));
 const SchedulePage = dynamic(() => import("@/components/schedule-page"));
 const FreshLeadsPage = dynamic(() => import("@/components/fresh-leads"));
 const TrendChart = dynamic(() => import("@/components/dashboard-charts").then((m) => m.TrendChart), { ssr: false });
@@ -94,6 +97,7 @@ const ICON = {
   calendar: ["M8 7V3m8 4V3M3 11h18M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"],
   sun: ["M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"],
   chart: ["M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"],
+  diary: ["M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"],
   chat: ["M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"],
   edit: ["M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"],
   trash: ["M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"],
@@ -311,7 +315,7 @@ function FilterPanel({ f, set, onClear, activeCount, industries, creators, statu
 type Variant = "recent" | "bd" | "all";
 type Ctx = {
   user: SessionUser; isAdmin: boolean; developers: UserDoc[]; users: UserDoc[];
-  update: (id: string, u: any) => void; chat: (l: InquiryDoc) => void; view: (l: InquiryDoc) => void;
+  update: (id: string, u: any) => void; chat: (l: InquiryDoc) => void; diary: (l: InquiryDoc) => void; view: (l: InquiryDoc) => void;
   remove: (id: string) => void; canEdit: (l: InquiryDoc) => boolean; edit: (l: InquiryDoc) => void;
 };
 
@@ -323,6 +327,12 @@ function LeadList({ leads, variant, c }: { leads: InquiryDoc[]; variant: Variant
     return (c.users.find((u) => id && u._id === id) || c.users.find((u) => u.name === name))?.role || (i.consultantName ? "business_developer" : "client");
   };
 
+  const desktop = useIsDesktop();
+  const { count, endRef } = useListWindow(leads.length);
+  const rows = leads.slice(0, count);
+
+  // Called as plain functions, not <Client/>: they are re-created on every render,
+  // and React would throw away and rebuild every row each time.
   const Client = ({ i }: { i: InquiryDoc }) => (
     <div className="min-w-0">
       <p className="font-semibold text-xs sm:text-[13px] text-stone-800 truncate flex items-center gap-1">
@@ -368,6 +378,7 @@ function LeadList({ leads, variant, c }: { leads: InquiryDoc[]; variant: Variant
     return (
       <div className="flex items-center justify-end gap-1">
         <IconButton label="Chat" onClick={() => c.chat(i)} badge={unread}><Icon d={ICON.chat} className={size} /></IconButton>
+        <IconButton label="Diary" onClick={() => c.diary(i)}><Icon d={ICON.diary} className={size} /></IconButton>
         <IconButton label="View" onClick={() => c.view(i)}><Icon d={ICON.eye} className={size} /></IconButton>
         {c.canEdit(i) && <IconButton label="Edit" onClick={() => c.edit(i)}><Icon d={ICON.edit} className={size} /></IconButton>}
         {all && c.isAdmin && <IconButton label="Delete" danger onClick={() => c.remove(i._id)}><Icon d={ICON.trash} className={size} /></IconButton>}
@@ -380,27 +391,27 @@ function LeadList({ leads, variant, c }: { leads: InquiryDoc[]; variant: Variant
   type Col = { h: string; w: string; cell: (i: InquiryDoc) => ReactNode; right?: boolean };
   const cols: Col[] = (
     recent ? [
-      { h: "Client", w: "26%", cell: (i) => <Client i={i} /> },
-      { h: "Service", w: "15%", cell: (i) => <Txt v={i.serviceCategory} /> },
-      { h: "Industry", w: "15%", cell: (i) => <Industry i={i} /> },
-      { h: "Created By", w: "22%", cell: (i) => <Creator i={i} /> },
-      { h: "Status", w: "14%", cell: (i) => <StatusCell i={i} /> },
+      { h: "Client", w: "26%", cell: (i) => Client({ i }) },
+      { h: "Service", w: "15%", cell: (i) => Txt({ v: i.serviceCategory }) },
+      { h: "Industry", w: "15%", cell: (i) => Industry({ i }) },
+      { h: "Created By", w: "22%", cell: (i) => Creator({ i }) },
+      { h: "Status", w: "14%", cell: (i) => StatusCell({ i }) },
       { h: "Date", w: "8%", right: true, cell: (i) => <span className="text-[10px] text-stone-500">{new Date(i.createdAt).toLocaleDateString()}</span> },
     ] : bd ? [
-      { h: "Client", w: "24%", cell: (i) => <Client i={i} /> },
-      { h: "Created By", w: "16%", cell: (i) => <Creator i={i} /> },
-      { h: "Industry", w: "14%", cell: (i) => <Industry i={i} /> },
-      { h: "Assigned To", w: "18%", cell: (i) => <Assigned i={i} /> },
-      { h: "Status", w: "14%", cell: (i) => <StatusCell i={i} /> },
-      { h: "", w: "14%", right: true, cell: (i) => <Actions i={i} /> },
+      { h: "Client", w: "22%", cell: (i) => Client({ i }) },
+      { h: "Created By", w: "16%", cell: (i) => Creator({ i }) },
+      { h: "Industry", w: "14%", cell: (i) => Industry({ i }) },
+      { h: "Assigned To", w: "18%", cell: (i) => Assigned({ i }) },
+      { h: "Status", w: "14%", cell: (i) => StatusCell({ i }) },
+      { h: "", w: "16%", right: true, cell: (i) => Actions({ i }) },
     ] : [
-      { h: "Client", w: "22%", cell: (i) => <Client i={i} /> },
-      { h: "Created By", w: "14%", cell: (i) => <Creator i={i} /> },
-      { h: "Industry", w: "12%", cell: (i) => <Industry i={i} /> },
-      { h: "Service", w: "12%", cell: (i) => <Txt v={i.serviceCategory || "General"} /> },
-      { h: "Status", w: "12%", cell: (i) => <StatusCell i={i} /> },
-      { h: "Assigned", w: "14%", cell: (i) => <Assigned i={i} /> },
-      { h: "Actions", w: "14%", right: true, cell: (i) => <Actions i={i} /> },
+      { h: "Client", w: "20%", cell: (i) => Client({ i }) },
+      { h: "Created By", w: "13%", cell: (i) => Creator({ i }) },
+      { h: "Industry", w: "12%", cell: (i) => Industry({ i }) },
+      { h: "Service", w: "12%", cell: (i) => Txt({ v: i.serviceCategory || "General" }) },
+      { h: "Status", w: "12%", cell: (i) => StatusCell({ i }) },
+      { h: "Assigned", w: "13%", cell: (i) => Assigned({ i }) },
+      { h: "Actions", w: "18%", right: true, cell: (i) => Actions({ i }) },
     ]
   );
 
@@ -409,50 +420,51 @@ function LeadList({ leads, variant, c }: { leads: InquiryDoc[]; variant: Variant
   return (
     <div className={`${cardCls} overflow-hidden`}>
       {/* mobile + tablet cards */}
-      <ul className="lg:hidden divide-y divide-stone-100">
-        {leads.length === 0 ? <li>{Empty}</li> : leads.map((i) => {
+      {!desktop && <ul className="lg:hidden divide-y divide-stone-100">
+        {leads.length === 0 ? <li>{Empty}</li> : rows.map((i) => {
           const unread = unreadCountFor(i, c.user.name);
           return (
             <li key={i._id} className="px-3 py-3 space-y-1.5 active:bg-stone-50">
               <div className="flex items-start justify-between gap-2">
-                <Client i={i} />
-                {recent ? <div className="w-28 shrink-0"><StatusCell i={i} /></div> : unread > 0 && <span className="shrink-0 min-w-4.5 h-4.5 px-1 flex items-center justify-center rounded-full bg-rose-600 text-white text-[9px] font-bold">{unread}</span>}
+                {Client({ i })}
+                {recent ? <div className="w-28 shrink-0">{StatusCell({ i })}</div> : unread > 0 && <span className="shrink-0 min-w-4.5 h-4.5 px-1 flex items-center justify-center rounded-full bg-rose-600 text-white text-[9px] font-bold">{unread}</span>}
               </div>
               <div className="flex items-center gap-1.5 text-[10px] text-stone-500 flex-wrap">
-                <Creator i={i} />
+                {Creator({ i })}
                 <span>·</span><span className="truncate">{i.serviceCategory || "General"}</span>
                 {L(i).industry && <><span>·</span><span className="truncate text-indigo-600 font-medium">{L(i).industry}</span></>}
                 {recent && <span className="ml-auto">{new Date(i.createdAt).toLocaleDateString()}</span>}
               </div>
-              {!recent && i.assignedTo && <div className="text-[10px] text-stone-500 flex items-center gap-1 flex-wrap">Assigned to <Assigned i={i} /></div>}
+              {!recent && i.assignedTo && <div className="text-[10px] text-stone-500 flex items-center gap-1 flex-wrap">Assigned to {Assigned({ i })}</div>}
               {!recent && (
                 <div className="flex items-center gap-1.5 pt-0.5">
-                  <div className="flex-1 min-w-0"><StatusCell i={i} /></div>
-                  <Actions i={i} size="w-3.5 h-3.5" />
+                  <div className="flex-1 min-w-0">{StatusCell({ i })}</div>
+                  {Actions({ i })}
                 </div>
               )}
             </li>
           );
         })}
-      </ul>
+      </ul>}
 
       {/* desktop table */}
-      <div className="hidden lg:block overflow-x-auto">
-        <table className="w-full text-sm table-fixed min-w-[900px]">
+      {desktop && <div className="hidden lg:block overflow-x-auto">
+        <table className={`w-full text-sm table-fixed ${recent ? "min-w-[900px]" : "min-w-[1020px]"}`}>
           <thead>
             <tr className="bg-stone-50 border-b border-stone-200">
               {cols.map((k, n) => <th key={n} style={{ width: k.w }} className={`px-3 py-2.5 font-semibold text-stone-600 text-[10px] uppercase tracking-wider ${k.right ? "text-right" : "text-left"}`}>{k.h}</th>)}
             </tr>
           </thead>
           <tbody className="divide-y divide-stone-100">
-            {leads.length === 0 ? <tr><td colSpan={cols.length}>{Empty}</td></tr> : leads.map((i) => (
+            {leads.length === 0 ? <tr><td colSpan={cols.length}>{Empty}</td></tr> : rows.map((i) => (
               <tr key={i._id} className="hover:bg-stone-50/70 transition-colors">
                 {cols.map((k, n) => <td key={n} className={`px-3 py-2.5 min-w-0 ${k.right ? "text-right" : ""}`}>{k.cell(i)}</td>)}
               </tr>
             ))}
           </tbody>
         </table>
-      </div>
+      </div>}
+      <div ref={endRef} />
     </div>
   );
 }
@@ -601,6 +613,7 @@ export default function AdminClient() {
   // Keeps a card mounted while its popup is open, so the success screen isn't cut off
   const [closingId, setClosingId] = useState<string | null>(null);
   const [chatLead, setChatLead] = useState<InquiryDoc | null>(null);
+  const [diaryLead, setDiaryLead] = useState<InquiryDoc | null>(null);
   const [editingLead, setEditingLead] = useState<InquiryDoc | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [addService, setAddService] = useState<ServiceCategory | undefined>();
@@ -612,30 +625,38 @@ export default function AdminClient() {
   const developers = allUsers.filter((u) => u.role === "business_developer");
 
   /* data */
+  const [sync] = useState(() => createLeadSync("/api/admin/inquiries"));
+  const leadsRef = useRef(allInquiries);
+  useEffect(() => { leadsRef.current = allInquiries; }, [allInquiries]);
   const loadInquiries = async () => {
-    const res = await fetch("/api/admin/inquiries", { cache: "no-store" });
+    const res = await sync.full();
     if (res.status === 401) return setUser(null);
-    const json = await res.json();
-    if (json.success) setInquiries(json.inquiries);
+    if (res.leads) setInquiries(res.leads);
   };
   const loadUsers = async () => {
     const json = await (await fetch("/api/admin/users", { cache: "no-store" })).json();
     if (json.success) setAllUsers(json.users);
   };
-  const bootstrap = async (u: SessionUser) => {
+  const bootstrap = async (u: SessionUser, leads: Promise<void>, users?: Promise<void>) => {
     setUser(u);
+    try { localStorage.setItem(USER_KEY, JSON.stringify(u)); } catch {}
     // User Analysis loads its own data when its tab opens
-    await Promise.all([loadInquiries(), u.role === "admin" ? loadUsers() : null]);
+    await Promise.all([leads, u.role === "admin" ? users || loadUsers() : null]);
   };
 
   useEffect(() => {
     (async () => {
       try {
+        // Ask for everything at once instead of one after the other
+        let wasAdmin = false;
+        try { wasAdmin = JSON.parse(localStorage.getItem(USER_KEY) || "null")?.role === "admin"; } catch {}
+        const leads = loadInquiries();
+        const users = wasAdmin ? loadUsers() : undefined;
+        leads.catch(() => {}); users?.catch(() => {}); // failures are handled in bootstrap
         const res = await fetch("/api/auth/me", { cache: "no-store" });
         if (res.ok) {
           const me = (await res.json()).user;
-          try { localStorage.setItem(USER_KEY, JSON.stringify(me)); } catch {}
-          await bootstrap(me);
+          await bootstrap(me, leads, users);
         } else if (res.status === 401) {
           try { localStorage.removeItem(USER_KEY); } catch {}
         }
@@ -654,6 +675,7 @@ export default function AdminClient() {
     if (!user) return;
     import("@/components/LeadForm").catch(() => {});
     import("@/components/ManageLeadModal").catch(() => {});
+    import("@/components/LeadDiary").catch(() => {});
     const refresh = () => { loadInquiries().catch(() => {}); };
     window.addEventListener("online", refresh);
     return () => window.removeEventListener("online", refresh);
@@ -691,7 +713,7 @@ export default function AdminClient() {
     let lastPoll = Date.now(); // the first load already happened in bootstrap
     // Keep an open lead/chat in step with the list, but only when it actually changed,
     // so an open form isn't reset by an identical copy.
-    const sync = (list: InquiryDoc[]) => (p: InquiryDoc | null) => {
+    const refreshed = (list: InquiryDoc[]) => (p: InquiryDoc | null) => {
       if (!p) return p;
       const fresh = list.find((i) => i._id === p._id);
       return fresh && JSON.stringify(fresh) !== JSON.stringify(p) ? fresh : p;
@@ -701,14 +723,14 @@ export default function AdminClient() {
       busy = true;
       lastPoll = Date.now();
       try {
-        const res = await fetch("/api/admin/inquiries", { cache: "no-store" });
+        const res = await sync.changes(() => leadsRef.current);
         if (res.status === 401) return setUser(null);
-        const json = await res.json();
-        if (!json.success) return;
-        const list: InquiryDoc[] = json.inquiries;
+        const list = res.leads;
+        if (!list) return;
         setInquiries(list);
-        setSelected(sync(list));
-        setChatLead(sync(list));
+        setSelected(refreshed(list));
+        setChatLead(refreshed(list));
+        setDiaryLead(refreshed(list));
       } catch {} finally { busy = false; }
     };
     const start = () => {
@@ -725,7 +747,7 @@ export default function AdminClient() {
     if (document.visibilityState === "visible") start();
     document.addEventListener("visibilitychange", onVisibility);
     return () => { stop(); document.removeEventListener("visibilitychange", onVisibility); };
-  }, [user]);
+  }, [user, sync]);
 
   /* actions */
   const setView = async (v: string) => {
@@ -738,8 +760,10 @@ export default function AdminClient() {
     try {
       const json = await api("/api/auth/login", "POST", { email, password });
       if (!json.success) return setLoginError(json.error || "Login failed");
+      const leads = loadInquiries();
+      leads.catch(() => {});
       const me = await (await fetch("/api/auth/me", { cache: "no-store" })).json();
-      await bootstrap(me.user);
+      await bootstrap(me.user, leads);
     } catch (e: any) { setLoginError("Network error: " + e.message); }
     finally { setLoginLoading(false); }
   };
@@ -769,12 +793,31 @@ export default function AdminClient() {
   };
 
   const updateLead = async (id: string, updates: any) => {
+    // Show a status or assignee change right away, and put it back if the save fails
+    const before = allInquiries.find((i) => i._id === id);
+    const shown: Partial<InquiryDoc> = {}, undo: Partial<InquiryDoc> = {};
+    if (updates.status !== undefined) { shown.status = updates.status; undo.status = before?.status; }
+    if (updates.assignedTo !== undefined) { shown.assignedTo = updates.assignedTo; undo.assignedTo = before?.assignedTo; }
+    const put = (patch: Partial<InquiryDoc>) => {
+      if (!before || !Object.keys(patch).length) return;
+      setInquiries((p) => p.map((i) => (i._id === id ? { ...i, ...patch } : i)));
+      setSelected((p) => (p?._id === id ? { ...p, ...patch } : p));
+    };
+    put(shown);
     let json;
     try { json = await api("/api/admin/inquiries", "PATCH", { id, updates }); }
-    catch { return alert("Couldn't save. Check your connection and try again."); }
-    if (!json.success) return alert(json.error || "Couldn't save the change.");
+    catch { put(undo); return alert("Couldn't save. Check your connection and try again."); }
+    if (!json.success) { put(undo); return alert(json.error || "Couldn't save the change."); }
     setInquiries((p) => p.map((i) => (i._id === id ? json.inquiry : i)));
     setSelected((p) => (p?._id === id ? json.inquiry : p));
+  };
+
+  /* The diary saves itself; put the saved fields into every copy of the lead. */
+  const patchLead = (id: string, patch: Partial<InquiryDoc>) => {
+    const merge = (l: InquiryDoc | null) => (l?._id === id ? { ...l, ...patch } : l);
+    setInquiries((p) => p.map((i) => (i._id === id ? { ...i, ...patch } : i)));
+    setSelected(merge);
+    setDiaryLead(merge);
   };
 
   /* Throws on failure so the widget's popup can show the error. */
@@ -848,7 +891,7 @@ export default function AdminClient() {
   if (checking) return <div className="min-h-screen flex items-center justify-center bg-[#fafaf9] text-black">Loading...</div>;
   if (!user) return <LoginScreen onLogin={login} loading={loginLoading} error={loginError} />;
 
-  const ctx: Ctx = { user, isAdmin, developers, users: allUsers, update: updateLead, chat: openChat, view: setSelected, remove, canEdit, edit: setEditingLead };
+  const ctx: Ctx = { user, isAdmin, developers, users: allUsers, update: updateLead, chat: openChat, diary: setDiaryLead, view: setSelected, remove, canEdit, edit: setEditingLead };
   const title = isAdmin
     ? (tab === "fresh-leads" ? "Unassigned Leads" : TITLES[tab]) || "Dashboard Overview"
     : tab === "fresh-leads" || tab === "schedule" ? TITLES[tab] : "My Dashboard";
@@ -998,8 +1041,8 @@ export default function AdminClient() {
         )}
 
         {/* ── OTHER TABS ── */}
-        {tab === "fresh-leads" && <FreshLeadsPage assignees={allUsers} />}
-        {tab === "schedule" && <SchedulePage />}
+        {tab === "fresh-leads" && <FreshLeadsPage me={user} assignees={allUsers} />}
+        {tab === "schedule" && <SchedulePage me={user} />}
         {tab === "users" && isAdmin && <UsersPanel currentUserId={user.userId} users={allUsers} reload={loadUsers} />}
         {tab === "user-analysis" && isAdmin && <UserAnalysisPanel onSelectLead={setSelected} />}
         {tab === "lead-analysis" && isAdmin && <LeadAnalysisPanel onUpdateLead={(lead) => { setEditingLead(lead); setSelected(null); }} />}
@@ -1026,7 +1069,7 @@ export default function AdminClient() {
       {/* ── modals ── */}
       {selected && (
         <ManageLeadModal
-          lead={selected} onClose={() => setSelected(null)} onUpdate={(u) => updateLead(selected._id, u)} onDelete={() => remove(selected._id)}
+          lead={selected} onClose={() => setSelected(null)} onUpdate={(u) => updateLead(selected._id, u)} onPatch={(p) => patchLead(selected._id, p)} onDelete={() => remove(selected._id)}
           developers={developers} isAdmin={isAdmin} currentUser={user.name} canEdit={canEdit(selected)} canDelete={isAdmin}
           onEdit={() => { setEditingLead(selected); setSelected(null); }}
         />
@@ -1036,6 +1079,12 @@ export default function AdminClient() {
           consultantName={user.name} consultantId={user.userId} leadId={editingLead._id} lockedService={editingLead.serviceCategory}
           initialData={editingLead} onClose={() => setEditingLead(null)}
           onSaved={(u) => { setInquiries((p) => p.map((i) => (i._id === u._id ? u : i))); setEditingLead(null); }}
+        />
+      )}
+      {diaryLead && (
+        <DiaryModal
+          lead={diaryLead} title={leadTitle(diaryLead)} currentUser={user.name} isAdmin={isAdmin}
+          onPatch={(p) => patchLead(diaryLead._id, p)} onClose={() => setDiaryLead(null)}
         />
       )}
       {chatLead && <ChatModal lead={chatLead} currentUser={user.name} currentUserRole={user.role} onClose={() => setChatLead(null)} onSendMessage={sendMessage} />}

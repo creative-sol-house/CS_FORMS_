@@ -4,6 +4,7 @@ import { connectDB } from "@/lib/mongodb";
 import Inquiry from "@/lib/Inquiry";
 import { verifySession } from "@/lib/auth";
 import { waitingOn } from "@/lib/types";
+import { listLeads } from "@/lib/lead-list";
 
 async function getSession() {
   const cookieStore = await cookies();
@@ -108,11 +109,8 @@ export async function GET(req: Request) {
         ? { $and: [baseQuery, statusQuery, { industry }] }
         : { $and: [baseQuery, statusQuery] };
 
-    const inquiries = await Inquiry.find(query)
-      .sort({ createdAt: -1 })
-      .lean();
-
-    return NextResponse.json({ success: true, inquiries });
+    const list = await listLeads(query, url.searchParams.get("since"));
+    return NextResponse.json({ success: true, ...list });
   } catch (err: any) {
     return NextResponse.json(
       { success: false, error: err.message },
